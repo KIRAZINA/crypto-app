@@ -8,6 +8,8 @@ import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.stage.Stage;
+import javafx.scene.control.Button;
+import javafx.scene.control.TextField;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -64,9 +66,11 @@ class LoginE2ETest {
 
     @Test
     void testLoginSuccess(FxRobot robot) {
-        robot.clickOn("#usernameField").write("testuser");
-        robot.clickOn("#passwordField").write("password");
-        robot.clickOn("#loginButton");
+        robot.interact(() -> {
+            robot.lookup("#usernameField").queryAs(TextField.class).setText("testuser");
+            robot.lookup("#passwordField").queryAs(TextField.class).setText("password");
+            robot.lookup("#loginButton").queryAs(Button.class).fire();
+        });
         
         // Wait for window change or check for logout button
         // Since window change is async, we might need verifyThat with timeout or retry

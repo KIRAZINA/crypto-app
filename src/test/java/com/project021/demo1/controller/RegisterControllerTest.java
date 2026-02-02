@@ -1,5 +1,7 @@
 package com.project021.demo1.controller;
 
+import javafx.scene.control.Button;
+import javafx.scene.control.TextField;
 import com.project021.demo1.database.Database;
 import com.project021.demo1.service.CryptoService;
 import com.project021.demo1.service.UserService;
@@ -57,27 +59,31 @@ class RegisterControllerTest {
 
         doNothing().when(userService).register(anyString(), anyString());
 
-        robot.clickOn("#usernameField").write(username);
-        robot.clickOn("#passwordField").write(password);
-        robot.clickOn("#confirmPasswordField").write(password);
-        robot.clickOn("#registerButton");
+        robot.interact(() -> {
+            robot.lookup("#usernameField").queryAs(TextField.class).setText(username);
+            robot.lookup("#passwordField").queryAs(TextField.class).setText(password);
+            robot.lookup("#confirmPasswordField").queryAs(TextField.class).setText(password);
+            robot.lookup("#registerButton").queryAs(Button.class).fire();
+        });
 
         verify(userService).register(username, password);
     }
 
     @Test
     void testRegisterMismatchPassword(FxRobot robot) throws Exception {
-        robot.clickOn("#usernameField").write("user");
-        robot.clickOn("#passwordField").write("pass1");
-        robot.clickOn("#confirmPasswordField").write("pass2");
-        robot.clickOn("#registerButton");
+        robot.interact(() -> {
+            robot.lookup("#usernameField").queryAs(TextField.class).setText("user");
+            robot.lookup("#passwordField").queryAs(TextField.class).setText("pass1");
+            robot.lookup("#confirmPasswordField").queryAs(TextField.class).setText("pass2");
+            robot.lookup("#registerButton").queryAs(Button.class).fire();
+        });
 
         verify(userService, never()).register(anyString(), anyString());
     }
 
     @Test
     void testRegisterEmptyFields(FxRobot robot) throws Exception {
-        robot.clickOn("#registerButton");
+        robot.interact(() -> robot.lookup("#registerButton").queryAs(Button.class).fire());
         verify(userService, never()).register(anyString(), anyString());
     }
 }

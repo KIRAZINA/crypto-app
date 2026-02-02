@@ -8,6 +8,7 @@ import com.project021.demo1.utils.ServiceContainer;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.TextArea;
 import javafx.stage.Stage;
@@ -23,7 +24,7 @@ import org.testfx.util.WaitForAsyncUtils;
 
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
-import javax.crypto.spec.SecretKeySpec;
+
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 
@@ -106,9 +107,16 @@ class MainControllerTest {
         WaitForAsyncUtils.waitForAsyncFx(500, () -> controller.initSession(user, masterKey));
 
         // Interact
-        robot.clickOn("#inputTextArea").write("Hello World");
-        robot.clickOn("#algorithmComboBox").clickOn("AES");
-        robot.clickOn("#encryptButton");
+        robot.interact(() -> {
+            robot.lookup("#inputTextArea").queryAs(TextArea.class).setText("Hello World");
+            robot.lookup("#algorithmComboBox").queryAs(ComboBox.class).setValue("AES");
+        });
+
+        // Verify UI state
+        assertEquals("Hello World", robot.lookup("#inputTextArea").queryAs(TextArea.class).getText());
+        assertEquals("AES", robot.lookup("#algorithmComboBox").queryAs(ComboBox.class).getValue());
+
+        robot.interact(() -> robot.lookup("#encryptButton").queryAs(Button.class).fire());
 
         // Verify
         verify(cryptoService).encryptAES(eq("Hello World"), any());
@@ -136,9 +144,16 @@ class MainControllerTest {
 
         WaitForAsyncUtils.waitForAsyncFx(500, () -> controller.initSession(user, masterKey));
 
-        robot.clickOn("#inputTextArea").write("encrypted");
-        robot.clickOn("#algorithmComboBox").clickOn("AES");
-        robot.clickOn("#decryptButton");
+        robot.interact(() -> {
+            robot.lookup("#inputTextArea").queryAs(TextArea.class).setText("encrypted");
+            robot.lookup("#algorithmComboBox").queryAs(ComboBox.class).setValue("AES");
+        });
+
+        // Verify UI state
+        assertEquals("encrypted", robot.lookup("#inputTextArea").queryAs(TextArea.class).getText());
+        assertEquals("AES", robot.lookup("#algorithmComboBox").queryAs(ComboBox.class).getValue());
+
+        robot.interact(() -> robot.lookup("#decryptButton").queryAs(Button.class).fire());
 
         verify(cryptoService).decryptAES(eq("encrypted"), any());
         

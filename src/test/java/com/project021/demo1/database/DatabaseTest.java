@@ -73,6 +73,6 @@ class DatabaseTest {
         database.save(user1);
         
         User user2 = new User(0, "dup", "hash2", "salt2");
-        assertThrows(RuntimeException.class, () -> database.save(user2));
+        assertThrows(SQLException.class, () -> database.save(user2));
     }
 }

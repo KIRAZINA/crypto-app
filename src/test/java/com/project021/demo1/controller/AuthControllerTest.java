@@ -9,6 +9,8 @@ import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.stage.Stage;
+import javafx.scene.control.Button;
+import javafx.scene.control.TextField;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -66,9 +68,11 @@ class AuthControllerTest {
         when(userService.login(username, password)).thenReturn(mockUser);
         when(cryptoService.deriveMasterKey(anyString(), anyString())).thenReturn(mockKey);
 
-        robot.clickOn("#usernameField").write(username);
-        robot.clickOn("#passwordField").write(password);
-        robot.clickOn("#loginButton");
+        robot.interact(() -> {
+            robot.lookup("#usernameField").queryAs(TextField.class).setText(username);
+            robot.lookup("#passwordField").queryAs(TextField.class).setText(password);
+            robot.lookup("#loginButton").queryAs(Button.class).fire();
+        });
 
         // Should open main window. We can verify if the current window changed or if elements of main window are visible.
         // However, main window initialization might fail if fxml is not found or other issues.
@@ -84,9 +88,11 @@ class AuthControllerTest {
 
         when(userService.login(username, password)).thenReturn(null);
 
-        robot.clickOn("#usernameField").write(username);
-        robot.clickOn("#passwordField").write(password);
-        robot.clickOn("#loginButton");
+        robot.interact(() -> {
+            robot.lookup("#usernameField").queryAs(TextField.class).setText(username);
+            robot.lookup("#passwordField").queryAs(TextField.class).setText(password);
+            robot.lookup("#loginButton").queryAs(Button.class).fire();
+        });
 
         // Should show alert. Handling alerts in TestFX can be tricky.
         // But we can verify interactions.
@@ -95,7 +101,7 @@ class AuthControllerTest {
     
     @Test
     void testOpenRegister(FxRobot robot) {
-        robot.clickOn("#registerButton");
+        robot.interact(() -> robot.lookup("#registerButton").queryAs(Button.class).fire());
         // Verify no exception occurred
     }
 }

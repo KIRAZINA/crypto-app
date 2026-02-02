@@ -8,6 +8,8 @@ import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.stage.Stage;
+import javafx.scene.control.Button;
+import javafx.scene.control.TextField;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -50,9 +52,12 @@ class RegisterE2ETest {
 
     @Test
     void testRegisterSuccess(FxRobot robot) {
-        robot.clickOn("#usernameField").write("reguser");
-        robot.clickOn("#passwordField").write("regpass");
-        robot.clickOn("#registerButton");
+        robot.interact(() -> {
+            robot.lookup("#usernameField").queryAs(TextField.class).setText("reguser");
+            robot.lookup("#passwordField").queryAs(TextField.class).setText("regpass");
+            robot.lookup("#confirmPasswordField").queryAs(TextField.class).setText("regpass");
+            robot.lookup("#registerButton").queryAs(Button.class).fire();
+        });
         
         // Assuming success closes the window or shows success alert
         // Since we can't easily check Alert content with simple matchers without setup,
