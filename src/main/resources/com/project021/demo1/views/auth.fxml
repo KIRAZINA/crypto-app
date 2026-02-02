@@ -6,35 +6,26 @@
 <?import javafx.scene.control.PasswordField?>
 <?import javafx.scene.control.TextField?>
 <?import javafx.scene.layout.VBox?>
+<?import java.net.URL?>
 
 <VBox xmlns="http://javafx.com/javafx/17" xmlns:fx="http://javafx.com/fxml/1"
       fx:controller="com.project021.demo1.controller.AuthController"
       spacing="15" prefWidth="320" prefHeight="280" alignment="CENTER"
-      style="-fx-background-color: #2A2D37; -fx-font-family: 'Roboto', 'Arial';">
+      styleClass="root"
+      stylesheets="@../css/styles.css">
 
     <padding>
         <Insets top="25" right="25" bottom="25" left="25"/>
     </padding>
 
-    <Label text="Login"
-           style="-fx-font-size: 20px; -fx-font-weight: bold; -fx-text-fill: #FFFFFF; -fx-padding: 0 0 10 0;"/>
+    <Label text="Login" styleClass="header-label"/>
 
-    <TextField fx:id="usernameField" promptText="Username"
-               style="-fx-background-color: #3B4048; -fx-text-fill: #FFFFFF; -fx-prompt-text-fill: #A0A0A0;
-                      -fx-background-radius: 5; -fx-padding: 10; -fx-font-size: 14px;"/>
+    <TextField fx:id="usernameField" promptText="Username"/>
 
-    <PasswordField fx:id="passwordField" promptText="Password"
-                   style="-fx-background-color: #3B4048; -fx-text-fill: #FFFFFF; -fx-prompt-text-fill: #A0A0A0;
-                          -fx-background-radius: 5; -fx-padding: 10; -fx-font-size: 14px;"/>
+    <PasswordField fx:id="passwordField" promptText="Password"/>
 
-    <Button fx:id="loginButton" text="Login" onAction="#handleLogin"
-            style="-fx-background-color: #4A90E2; -fx-text-fill: #FFFFFF; -fx-font-size: 14px;
-                   -fx-padding: 10 20 10 20; -fx-background-radius: 5;
-                   -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.2), 5, 0, 0, 2);"/>
+    <Button fx:id="loginButton" text="Login" onAction="#handleLogin" maxWidth="Infinity"/>
 
-    <Button fx:id="registerButton" text="Register" onAction="#openRegisterWindow"
-            style="-fx-background-color: #4A90E2; -fx-text-fill: #FFFFFF; -fx-font-size: 14px;
-                   -fx-padding: 10 20 10 20; -fx-background-radius: 5;
-                   -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.2), 5, 0, 0, 2);"/>
+    <Button fx:id="registerButton" text="Register" onAction="#openRegisterWindow" maxWidth="Infinity"/>
 
 </VBox>
