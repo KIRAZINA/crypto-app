@@ -39,7 +39,7 @@ build/
 
 src/main/resources/com/project021/demo1/database.properties
 
-crypto.db
+*.db
 .idea/
 out/
 *.jar

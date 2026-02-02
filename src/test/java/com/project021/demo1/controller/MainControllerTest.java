@@ -1,0 +1,154 @@
+package com.project021.demo1.controller;
+
+import com.project021.demo1.database.Database;
+import com.project021.demo1.model.User;
+import com.project021.demo1.service.CryptoService;
+import com.project021.demo1.service.UserService;
+import com.project021.demo1.utils.ServiceContainer;
+import javafx.fxml.FXMLLoader;
+import javafx.scene.Parent;
+import javafx.scene.Scene;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.TextArea;
+import javafx.stage.Stage;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.MockitoAnnotations;
+import org.testfx.api.FxRobot;
+import org.testfx.framework.junit5.ApplicationExtension;
+import org.testfx.framework.junit5.Start;
+import org.testfx.util.WaitForAsyncUtils;
+
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(ApplicationExtension.class)
+class MainControllerTest {
+
+    @Mock
+    private Database database;
+    @Mock
+    private CryptoService cryptoService;
+    @Mock
+    private UserService userService;
+
+    private AutoCloseable closeable;
+    private MainController controller;
+
+    private SecretKey masterKey;
+    private SecretKey aesKey;
+    private SecretKey blowfishKey;
+    private KeyPair rsaKeyPair;
+
+    @Start
+    public void start(Stage stage) throws Exception {
+        closeable = MockitoAnnotations.openMocks(this);
+        ServiceContainer.reset();
+        ServiceContainer.inject(database, cryptoService, userService);
+
+        // Generate real keys for mocking
+        KeyGenerator keyGen = KeyGenerator.getInstance("AES");
+        keyGen.init(128);
+        aesKey = keyGen.generateKey();
+        masterKey = keyGen.generateKey();
+
+        keyGen = KeyGenerator.getInstance("Blowfish");
+        keyGen.init(128);
+        blowfishKey = keyGen.generateKey();
+
+        KeyPairGenerator keyPairGen = KeyPairGenerator.getInstance("RSA");
+        keyPairGen.initialize(2048);
+        rsaKeyPair = keyPairGen.generateKeyPair();
+
+        FXMLLoader loader = new FXMLLoader(getClass().getResource("/com/project021/demo1/views/main.fxml"));
+        Parent root = loader.load();
+        controller = loader.getController();
+
+        stage.setScene(new Scene(root));
+        stage.show();
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        ServiceContainer.reset();
+        closeable.close();
+    }
+
+    @Test
+    void testEncryptionFlow(FxRobot robot) throws Exception {
+        // Setup User and Mocks
+        User user = new User(1, "test", "hash", "salt");
+        user.setEncryptedAESKey("enc_aes");
+        user.setEncryptedBlowfishKey("enc_blow");
+        user.setEncryptedRSAPublicKey("enc_rsa_pub");
+        user.setEncryptedRSAPrivateKey("enc_rsa_priv");
+
+        // Mock decryption of keys
+        when(cryptoService.decryptWithMasterKey("enc_aes", masterKey)).thenReturn(aesKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey("enc_blow", masterKey)).thenReturn(blowfishKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey("enc_rsa_pub", masterKey)).thenReturn(rsaKeyPair.getPublic().getEncoded());
+        when(cryptoService.decryptWithMasterKey("enc_rsa_priv", masterKey)).thenReturn(rsaKeyPair.getPrivate().getEncoded());
+
+        // Mock encryption operation
+        when(cryptoService.encryptAES(anyString(), any())).thenReturn("encrypted_text");
+
+        // Initialize session on UI thread
+        WaitForAsyncUtils.waitForAsyncFx(500, () -> controller.initSession(user, masterKey));
+
+        // Interact
+        robot.clickOn("#inputTextArea").write("Hello World");
+        robot.clickOn("#algorithmComboBox").clickOn("AES");
+        robot.clickOn("#encryptButton");
+
+        // Verify
+        verify(cryptoService).encryptAES(eq("Hello World"), any());
+        verify(cryptoService).decryptWithMasterKey("enc_aes", masterKey);
+        
+        TextArea output = robot.lookup("#outputTextArea").queryAs(TextArea.class);
+        assertEquals("encrypted_text", output.getText());
+    }
+
+    @Test
+    void testDecryptionFlow(FxRobot robot) throws Exception {
+        // Setup User and Mocks
+        User user = new User(1, "test", "hash", "salt");
+        user.setEncryptedAESKey("enc_aes");
+        user.setEncryptedBlowfishKey("enc_blow");
+        user.setEncryptedRSAPublicKey("enc_rsa_pub");
+        user.setEncryptedRSAPrivateKey("enc_rsa_priv");
+
+        when(cryptoService.decryptWithMasterKey("enc_aes", masterKey)).thenReturn(aesKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey("enc_blow", masterKey)).thenReturn(blowfishKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey("enc_rsa_pub", masterKey)).thenReturn(rsaKeyPair.getPublic().getEncoded());
+        when(cryptoService.decryptWithMasterKey("enc_rsa_priv", masterKey)).thenReturn(rsaKeyPair.getPrivate().getEncoded());
+
+        when(cryptoService.decryptAES(anyString(), any())).thenReturn("decrypted_text");
+
+        WaitForAsyncUtils.waitForAsyncFx(500, () -> controller.initSession(user, masterKey));
+
+        robot.clickOn("#inputTextArea").write("encrypted");
+        robot.clickOn("#algorithmComboBox").clickOn("AES");
+        robot.clickOn("#decryptButton");
+
+        verify(cryptoService).decryptAES(eq("encrypted"), any());
+        
+        TextArea output = robot.lookup("#outputTextArea").queryAs(TextArea.class);
+        assertEquals("decrypted_text", output.getText());
+    }
+    
+    @Test
+    void testLogout(FxRobot robot) {
+        // Just verify it doesn't crash
+        robot.clickOn("#logoutButton");
+    }
+}

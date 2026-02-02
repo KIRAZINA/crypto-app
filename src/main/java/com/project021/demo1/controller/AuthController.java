@@ -1,7 +1,7 @@
 package com.project021.demo1.controller;
 
-import com.project021.demo1.database.Database;
 import com.project021.demo1.model.User;
+import com.project021.demo1.utils.ServiceContainer;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
@@ -10,17 +10,16 @@ import javafx.scene.control.Alert;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
 import javafx.stage.Stage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-import java.util.logging.Level;
-import java.util.logging.Logger;
+import javax.crypto.SecretKey;
 
 public class AuthController {
     @FXML private TextField usernameField;
     @FXML private PasswordField passwordField;
 
-    private final Database database = new Database();
-
-    private static final Logger logger = Logger.getLogger(AuthController.class.getName());
+    private static final Logger logger = LoggerFactory.getLogger(AuthController.class);
 
     @FXML
     private void handleLogin() {
@@ -32,10 +31,16 @@ public class AuthController {
             return;
         }
 
-        User user = database.authenticateUser(username, password);
+        User user = ServiceContainer.getUserService().login(username, password);
         if (user != null) {
-            openMainWindow(user);
-            closeCurrentWindow();
+            try {
+                SecretKey masterKey = ServiceContainer.getCryptoService().deriveMasterKey(password, user.getSalt());
+                openMainWindow(user, masterKey);
+                closeCurrentWindow();
+            } catch (Exception e) {
+                logger.error("Error during login", e);
+                showAlert("Login failed: " + e.getMessage());
+            }
         } else {
             showAlert("Invalid credentials!");
             passwordField.clear();
@@ -61,24 +66,24 @@ public class AuthController {
             stage.setScene(new Scene(root));
             stage.show();
         } catch (Exception e) {
-            logger.log(Level.SEVERE, "Error loading registration window", e);
+            logger.error("Error loading registration window", e);
             showAlert("Error loading registration window: " + e.getMessage());
         }
     }
 
-    private void openMainWindow(User user) {
+    private void openMainWindow(User user, SecretKey masterKey) {
         try {
             FXMLLoader loader = new FXMLLoader(getClass().getResource(
                     "/com/project021/demo1/views/main.fxml"));
             Parent root = loader.load();
             MainController controller = loader.getController();
-            controller.setCurrentUser(user);
+            controller.initSession(user, masterKey);
             Stage stage = new Stage();
             stage.setTitle("Crypto App");
             stage.setScene(new Scene(root));
             stage.show();
         } catch (Exception e) {
-            logger.log(Level.SEVERE, "Error loading main window", e);
+            logger.error("Error loading main window", e);
             showAlert("Error loading main window: " + e.getMessage());
         }
     }

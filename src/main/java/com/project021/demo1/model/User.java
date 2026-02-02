@@ -6,32 +6,27 @@ public class User {
     private final int id;
     private final String username;
     private final String passwordHash;
+    private final String salt;
+    
     private String encryptedAESKey;
     private String encryptedRSAPublicKey;
     private String encryptedRSAPrivateKey;
     private String encryptedBlowfishKey;
 
-    public User() {
-        this.id = 0;
-        this.username = null;
-        this.passwordHash = null;
-    }
-
-    public User(int id, String username, String passwordHash) {
+    public User(int id, String username, String passwordHash, String salt) {
         validateUsername(username);
         validatePasswordHash(passwordHash);
         this.id = id;
         this.username = username;
         this.passwordHash = passwordHash;
+        this.salt = salt;
     }
-
 
     private void validateUsername(String username) {
         if (username == null || username.trim().isEmpty()) {
             throw new IllegalArgumentException("Username cannot be null or empty");
         }
     }
-
 
     private void validatePasswordHash(String passwordHash) {
         if (passwordHash == null || passwordHash.trim().isEmpty()) {
@@ -49,6 +44,10 @@ public class User {
 
     public String getPasswordHash() {
         return passwordHash;
+    }
+
+    public String getSalt() {
+        return salt;
     }
 
     public String getEncryptedAESKey() {

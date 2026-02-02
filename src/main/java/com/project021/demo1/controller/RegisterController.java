@@ -1,6 +1,6 @@
 package com.project021.demo1.controller;
 
-import com.project021.demo1.database.Database;
+import com.project021.demo1.utils.ServiceContainer;
 import javafx.fxml.FXML;
 import javafx.scene.control.Alert;
 import javafx.scene.control.PasswordField;
@@ -11,8 +11,6 @@ public class RegisterController {
     @FXML private TextField usernameField;
     @FXML private PasswordField passwordField;
     @FXML private PasswordField confirmPasswordField;
-
-    private final Database database = new Database();
 
     @FXML
     private void handleRegister() {
@@ -30,11 +28,14 @@ public class RegisterController {
             return;
         }
 
-        if (database.registerUser(username, password)) {
+        try {
+            ServiceContainer.getUserService().register(username, password);
             showSuccess("Registration successful!");
             closeWindow();
-        } else {
-            showAlert("Username already exists!");
+        } catch (IllegalArgumentException e) {
+            showAlert(e.getMessage());
+        } catch (Exception e) {
+            showAlert("Registration error: " + e.getMessage());
         }
     }
 

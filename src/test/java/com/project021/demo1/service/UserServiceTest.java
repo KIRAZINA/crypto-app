@@ -1,0 +1,109 @@
+package com.project021.demo1.service;
+
+import com.project021.demo1.database.Database;
+import com.project021.demo1.model.User;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mindrot.jbcrypt.BCrypt;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class UserServiceTest {
+
+    @Mock
+    private Database database;
+
+    @Mock
+    private CryptoService cryptoService;
+
+    private UserService userService;
+
+    @BeforeEach
+    void setUp() {
+        userService = new UserService(database, cryptoService);
+    }
+
+    @Test
+    void testRegisterNewUser() throws Exception {
+        String username = "newuser";
+        String password = "password123";
+        String salt = "salt123";
+        SecretKey mockKey = new SecretKeySpec(new byte[16], "AES");
+        KeyPair mockKeyPair = KeyPairGenerator.getInstance("RSA").generateKeyPair();
+
+        when(database.findByUsername(username)).thenReturn(Optional.empty());
+        when(cryptoService.generateSalt()).thenReturn(salt);
+        when(database.save(any(User.class))).thenAnswer(invocation -> {
+            User u = invocation.getArgument(0);
+            return new User(1, u.getUsername(), u.getPasswordHash(), u.getSalt());
+        });
+        
+        when(cryptoService.deriveMasterKey(anyString(), anyString())).thenReturn(mockKey);
+        when(cryptoService.generateAESKey()).thenReturn(mockKey);
+        when(cryptoService.generateRSAKeyPair()).thenReturn(mockKeyPair);
+        when(cryptoService.generateBlowfishKey()).thenReturn(mockKey);
+        when(cryptoService.encryptWithMasterKey(any(), any())).thenReturn("encrypted_key");
+
+        assertDoesNotThrow(() -> userService.register(username, password));
+
+        verify(database).save(any(User.class));
+        verify(database).updateKeys(any(User.class));
+    }
+
+    @Test
+    void testRegisterExistingUser() throws Exception {
+        String username = "existing";
+        when(database.findByUsername(username)).thenReturn(Optional.of(new User(1, username, "hash", "salt")));
+
+        assertThrows(IllegalArgumentException.class, () -> userService.register(username, "pass"));
+        verify(database, never()).save(any());
+    }
+
+    @Test
+    void testLoginSuccess() {
+        String username = "user";
+        String password = "password";
+        String salt = BCrypt.gensalt();
+        String hash = BCrypt.hashpw(password, salt);
+        User user = new User(1, username, hash, "salt");
+
+        when(database.findByUsername(username)).thenReturn(Optional.of(user));
+
+        User loggedIn = userService.login(username, password);
+        assertNotNull(loggedIn);
+        assertEquals(username, loggedIn.getUsername());
+    }
+
+    @Test
+    void testLoginFailure() {
+        String username = "user";
+        String password = "password";
+        String salt = BCrypt.gensalt();
+        String hash = BCrypt.hashpw("wrong", salt); // Hash of wrong password
+        User user = new User(1, username, hash, "salt");
+
+        when(database.findByUsername(username)).thenReturn(Optional.of(user));
+
+        User loggedIn = userService.login(username, password);
+        assertNull(loggedIn);
+    }
+    
+    @Test
+    void testLoginUserNotFound() {
+        when(database.findByUsername("unknown")).thenReturn(Optional.empty());
+        assertNull(userService.login("unknown", "pass"));
+    }
+}
