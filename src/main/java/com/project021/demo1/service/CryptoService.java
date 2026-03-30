@@ -1,5 +1,12 @@
 package com.project021.demo1.service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.SecureRandom;
+import java.security.spec.KeySpec;
+import java.util.Base64;
+
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -8,12 +15,6 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
-import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.SecureRandom;
-import java.security.spec.KeySpec;
-import java.util.Base64;
 
 public class CryptoService {
 
@@ -180,5 +181,24 @@ public class CryptoService {
         cipher.init(Cipher.DECRYPT_MODE, key);
         byte[] decoded = Base64.getDecoder().decode(input);
         return new String(cipher.doFinal(decoded), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Securely clears a SecretKey from memory by zeroing its encoded bytes.
+     * Note: This only works for keys that expose their encoded form.
+     */
+    public void clearKey(SecretKey key) {
+        if (key != null && "javax.crypto.spec.SecretKeySpec".equals(key.getClass().getName())) {
+            try {
+                java.lang.reflect.Field field = key.getClass().getDeclaredField("key");
+                field.setAccessible(true);
+                byte[] keyBytes = (byte[]) field.get(key);
+                if (keyBytes != null) {
+                    java.util.Arrays.fill(keyBytes, (byte) 0);
+                }
+            } catch (Exception e) {
+                // Cannot clear key via reflection, skip silently
+            }
+        }
     }
 }

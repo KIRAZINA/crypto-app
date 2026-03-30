@@ -1,26 +1,31 @@
 package com.project021.demo1.controller;
 
-import javafx.scene.control.Button;
-import javafx.scene.control.TextField;
-import com.project021.demo1.database.Database;
-import com.project021.demo1.service.CryptoService;
-import com.project021.demo1.service.UserService;
-import com.project021.demo1.utils.ServiceContainer;
-import javafx.fxml.FXMLLoader;
-import javafx.scene.Parent;
-import javafx.scene.Scene;
-import javafx.stage.Stage;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import static org.mockito.ArgumentMatchers.anyString;
 import org.mockito.Mock;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
 import org.mockito.MockitoAnnotations;
 import org.testfx.api.FxRobot;
 import org.testfx.framework.junit5.ApplicationExtension;
 import org.testfx.framework.junit5.Start;
 
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.*;
+import com.project021.demo1.database.Database;
+import com.project021.demo1.service.CryptoService;
+import com.project021.demo1.service.UserService;
+import com.project021.demo1.utils.ServiceContainer;
+
+import javafx.fxml.FXMLLoader;
+import javafx.scene.Parent;
+import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.TextField;
+import javafx.stage.Stage;
 
 @ExtendWith(ApplicationExtension.class)
 class RegisterControllerTest {
@@ -46,18 +51,22 @@ class RegisterControllerTest {
         stage.show();
     }
 
+    @BeforeEach
+    void setUp() {
+        reset(userService, cryptoService, database);
+    }
+
     @AfterEach
     void tearDown() throws Exception {
-        ServiceContainer.reset();
         closeable.close();
     }
 
     @Test
     void testRegisterSuccess(FxRobot robot) throws Exception {
         String username = "newuser";
-        String password = "password";
+        String password = "password123";
 
-        doNothing().when(userService).register(anyString(), anyString());
+        doNothing().when(userService).register(username, password);
 
         robot.interact(() -> {
             robot.lookup("#usernameField").queryAs(TextField.class).setText(username);
@@ -84,6 +93,30 @@ class RegisterControllerTest {
     @Test
     void testRegisterEmptyFields(FxRobot robot) throws Exception {
         robot.interact(() -> robot.lookup("#registerButton").queryAs(Button.class).fire());
+        verify(userService, never()).register(anyString(), anyString());
+    }
+
+    @Test
+    void testRegisterEmptyUsername(FxRobot robot) throws Exception {
+        robot.interact(() -> {
+            robot.lookup("#usernameField").queryAs(TextField.class).setText("");
+            robot.lookup("#passwordField").queryAs(TextField.class).setText("password123");
+            robot.lookup("#confirmPasswordField").queryAs(TextField.class).setText("password123");
+            robot.lookup("#registerButton").queryAs(Button.class).fire();
+        });
+
+        verify(userService, never()).register(anyString(), anyString());
+    }
+
+    @Test
+    void testRegisterEmptyPassword(FxRobot robot) throws Exception {
+        robot.interact(() -> {
+            robot.lookup("#usernameField").queryAs(TextField.class).setText("newuser");
+            robot.lookup("#passwordField").queryAs(TextField.class).setText("");
+            robot.lookup("#confirmPasswordField").queryAs(TextField.class).setText("");
+            robot.lookup("#registerButton").queryAs(Button.class).fire();
+        });
+
         verify(userService, never()).register(anyString(), anyString());
     }
 }

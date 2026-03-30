@@ -1,15 +1,25 @@
 package com.project021.demo1.database;
 
-import com.project021.demo1.model.User;
-import com.zaxxer.hikari.HikariConfig;
-import com.zaxxer.hikari.HikariDataSource;
+import java.io.InputStream;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.Properties;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.InputStream;
-import java.sql.*;
-import java.util.Optional;
-import java.util.Properties;
+import com.project021.demo1.model.EncryptedFile;
+import com.project021.demo1.model.User;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 
 public class Database {
     private static final Logger logger = LoggerFactory.getLogger(Database.class);
@@ -41,10 +51,10 @@ public class Database {
     private void initializeDatabase() {
         try (Connection conn = dataSource.getConnection();
              Statement stmt = conn.createStatement()) {
-             
+
             DatabaseMetaData meta = conn.getMetaData();
             ResultSet tables = meta.getTables(null, null, "users", null);
-            
+
             if (!tables.next()) {
                 stmt.execute("CREATE TABLE users (" +
                         "id INTEGER PRIMARY KEY AUTOINCREMENT," +
@@ -62,6 +72,21 @@ public class Database {
                     stmt.execute("ALTER TABLE users ADD COLUMN salt TEXT DEFAULT ''");
                     logger.info("Added salt column to users table");
                 }
+            }
+
+            // Create encrypted_files table if not exists
+            tables = meta.getTables(null, null, "encrypted_files", null);
+            if (!tables.next()) {
+                stmt.execute("CREATE TABLE encrypted_files (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                        "user_id INTEGER NOT NULL," +
+                        "original_name TEXT NOT NULL," +
+                        "encrypted_path TEXT NOT NULL," +
+                        "algorithm TEXT NOT NULL," +
+                        "file_size INTEGER NOT NULL," +
+                        "created_at TEXT NOT NULL," +
+                        "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE)");
+                logger.info("Created encrypted_files table");
             }
         } catch (SQLException e) {
             logger.error("Schema initialization failed", e);
@@ -140,6 +165,85 @@ public class Database {
         } catch (SQLException e) {
             logger.error("Error updating user keys", e);
             throw new RuntimeException("Error updating user keys", e);
+        }
+    }
+
+    /**
+     * Saves an encrypted file record to the database.
+     */
+    public EncryptedFile saveEncryptedFile(EncryptedFile encryptedFile) throws SQLException {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(
+                     "INSERT INTO encrypted_files(user_id, original_name, encrypted_path, algorithm, file_size, created_at) VALUES(?, ?, ?, ?, ?, ?)",
+                     Statement.RETURN_GENERATED_KEYS)) {
+
+            pstmt.setInt(1, encryptedFile.getUserId());
+            pstmt.setString(2, encryptedFile.getOriginalFileName());
+            pstmt.setString(3, encryptedFile.getEncryptedFilePath());
+            pstmt.setString(4, encryptedFile.getAlgorithm());
+            pstmt.setLong(5, encryptedFile.getFileSize());
+            pstmt.setString(6, encryptedFile.getCreatedAt().toString());
+
+            int affectedRows = pstmt.executeUpdate();
+            if (affectedRows == 0) {
+                throw new SQLException("Creating encrypted file record failed, no rows affected.");
+            }
+
+            try (ResultSet generatedKeys = pstmt.getGeneratedKeys()) {
+                if (generatedKeys.next()) {
+                    int id = generatedKeys.getInt(1);
+                    return new EncryptedFile(id, encryptedFile.getUserId(), encryptedFile.getOriginalFileName(),
+                            encryptedFile.getEncryptedFilePath(), encryptedFile.getAlgorithm(),
+                            encryptedFile.getFileSize(), encryptedFile.getCreatedAt());
+                } else {
+                    throw new SQLException("Creating encrypted file record failed, no ID obtained.");
+                }
+            }
+        }
+    }
+
+    /**
+     * Gets all encrypted files for a user.
+     */
+    public List<EncryptedFile> getEncryptedFilesByUserId(int userId) {
+        List<EncryptedFile> files = new ArrayList<>();
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(
+                     "SELECT * FROM encrypted_files WHERE user_id = ? ORDER BY created_at DESC")) {
+
+            pstmt.setInt(1, userId);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                while (rs.next()) {
+                    EncryptedFile file = new EncryptedFile(
+                            rs.getInt("id"),
+                            rs.getInt("user_id"),
+                            rs.getString("original_name"),
+                            rs.getString("encrypted_path"),
+                            rs.getString("algorithm"),
+                            rs.getLong("file_size"),
+                            LocalDateTime.parse(rs.getString("created_at"))
+                    );
+                    files.add(file);
+                }
+            }
+        } catch (SQLException e) {
+            logger.error("Error getting encrypted files", e);
+        }
+        return files;
+    }
+
+    /**
+     * Deletes an encrypted file record from the database.
+     */
+    public void deleteEncryptedFile(int fileId) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(
+                     "DELETE FROM encrypted_files WHERE id = ?")) {
+            pstmt.setInt(1, fileId);
+            pstmt.executeUpdate();
+        } catch (SQLException e) {
+            logger.error("Error deleting encrypted file", e);
+            throw new RuntimeException("Error deleting encrypted file", e);
         }
     }
 }

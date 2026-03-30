@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.Button?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.ProgressBar?>
+<?import javafx.scene.control.Tab?>
+<?import javafx.scene.control.TabPane?>
+<?import javafx.scene.control.TableColumn?>
+<?import javafx.scene.control.TableView?>
+<?import javafx.scene.control.TextArea?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.Region?>
+<?import javafx.scene.layout.VBox?>
+<?import java.net.URL?>
+
+<VBox xmlns="http://javafx.com/javafx/17" xmlns:fx="http://javafx.com/fxml/1"
+      fx:controller="com.project021.demo1.controller.FileEncryptController"
+      spacing="15" prefWidth="900" prefHeight="650" alignment="TOP_CENTER"
+      styleClass="root"
+      stylesheets="@../css/styles.css">
+
+    <padding>
+        <Insets top="25" right="25" bottom="25" left="25"/>
+    </padding>
+
+    <HBox spacing="10" alignment="CENTER_LEFT">
+        <Label text="File Encryption" styleClass="header-label"/>
+        <Region HBox.hgrow="ALWAYS"/>
+        <Button fx:id="backButton" text="Back to Text Encryption" onAction="#handleBack"/>
+    </HBox>
+
+    <TabPane fx:id="tabPane" prefWidth="850" prefHeight="550">
+        <tabs>
+            <!-- Encrypt Tab -->
+            <Tab text="Encrypt File" closable="false">
+                <VBox spacing="15" alignment="CENTER">
+                    <padding>
+                        <Insets top="20" right="20" bottom="20" left="20"/>
+                    </padding>
+                    
+                    <VBox fx:id="encryptDropZone" spacing="20" alignment="CENTER" 
+                          styleClass="drop-zone" prefWidth="700" prefHeight="200">
+                        <Label text="📁 Drag &amp; Drop File Here" styleClass="drop-zone-label"/>
+                        <Label text="or click to browse" styleClass="sub-text"/>
+                        <Button fx:id="selectEncryptButton" text="Select File" onAction="#handleSelectEncryptFile"/>
+                    </VBox>
+                    
+                    <HBox spacing="15" alignment="CENTER">
+                        <Label text="Selected File:" styleClass="sub-header-label"/>
+                        <Label fx:id="encryptFileNameLabel" text="No file selected" styleClass="file-name-label"/>
+                    </HBox>
+                    
+                    <HBox spacing="15" alignment="CENTER">
+                        <Label text="File Size:" styleClass="sub-header-label"/>
+                        <Label fx:id="encryptFileSizeLabel" text="-" styleClass="file-size-label"/>
+                    </HBox>
+                    
+                    <ProgressBar fx:id="encryptProgressBar" progress="0" prefWidth="400" visible="false"/>
+                    <Label fx:id="encryptProgressLabel" text="" styleClass="progress-label"/>
+                    
+                    <HBox spacing="20" alignment="CENTER">
+                        <Button fx:id="encryptFileButton" text="🔒 Encrypt File" onAction="#handleEncryptFile" 
+                                disabled="true" styleClass="primary-button"/>
+                    </HBox>
+                    
+                    <Label fx:id="encryptStatusLabel" text="" styleClass="status-label"/>
+                </VBox>
+            </Tab>
+            
+            <!-- Decrypt Tab -->
+            <Tab text="Decrypt File" closable="false">
+                <VBox spacing="15" alignment="CENTER">
+                    <padding>
+                        <Insets top="20" right="20" bottom="20" left="20"/>
+                    </padding>
+                    
+                    <VBox fx:id="decryptDropZone" spacing="20" alignment="CENTER" 
+                          styleClass="drop-zone" prefWidth="700" prefHeight="200">
+                        <Label text="🔓 Drag &amp; Drop Encrypted File Here" styleClass="drop-zone-label"/>
+                        <Label text="or click to browse" styleClass="sub-text"/>
+                        <Button fx:id="selectDecryptButton" text="Select Encrypted File" onAction="#handleSelectDecryptFile"/>
+                    </VBox>
+                    
+                    <HBox spacing="15" alignment="CENTER">
+                        <Label text="Selected File:" styleClass="sub-header-label"/>
+                        <Label fx:id="decryptFileNameLabel" text="No file selected" styleClass="file-name-label"/>
+                    </HBox>
+                    
+                    <HBox spacing="15" alignment="CENTER">
+                        <Label text="File Size:" styleClass="sub-header-label"/>
+                        <Label fx:id="decryptFileSizeLabel" text="-" styleClass="file-size-label"/>
+                    </HBox>
+                    
+                    <ProgressBar fx:id="decryptProgressBar" progress="0" prefWidth="400" visible="false"/>
+                    <Label fx:id="decryptProgressLabel" text="" styleClass="progress-label"/>
+                    
+                    <HBox spacing="20" alignment="CENTER">
+                        <Button fx:id="decryptFileButton" text="🔓 Decrypt File" onAction="#handleDecryptFile" 
+                                disabled="true" styleClass="primary-button"/>
+                    </HBox>
+                    
+                    <Label fx:id="decryptStatusLabel" text="" styleClass="status-label"/>
+                </VBox>
+            </Tab>
+            
+            <!-- History Tab -->
+            <Tab text="Encryption History" closable="false">
+                <VBox spacing="15" alignment="CENTER">
+                    <padding>
+                        <Insets top="20" right="20" bottom="20" left="20"/>
+                    </padding>
+                    
+                    <TableView fx:id="historyTable" prefWidth="800" prefHeight="400">
+                        <columns>
+                            <TableColumn fx:id="fileNameColumn" text="File Name" prefWidth="250"/>
+                            <TableColumn fx:id="algorithmColumn" text="Algorithm" prefWidth="100"/>
+                            <TableColumn fx:id="fileSizeColumn" text="Size" prefWidth="100"/>
+                            <TableColumn fx:id="dateColumn" text="Date" prefWidth="200"/>
+                            <TableColumn fx:id="actionsColumn" text="Actions" prefWidth="150"/>
+                        </columns>
+                    </TableView>
+                    
+                    <HBox spacing="15" alignment="CENTER">
+                        <Button fx:id="refreshButton" text="🔄 Refresh" onAction="#handleRefreshHistory"/>
+                        <Button fx:id="deleteButton" text="🗑 Delete Selected" onAction="#handleDeleteSelected" 
+                                styleClass="danger-button"/>
+                    </HBox>
+                </VBox>
+            </Tab>
+        </tabs>
+    </TabPane>
+</VBox>

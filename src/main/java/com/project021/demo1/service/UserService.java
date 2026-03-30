@@ -1,12 +1,14 @@
 package com.project021.demo1.service;
 
-import com.project021.demo1.database.Database;
-import com.project021.demo1.model.User;
-import org.mindrot.jbcrypt.BCrypt;
-
-import javax.crypto.SecretKey;
 import java.security.KeyPair;
 import java.util.Optional;
+
+import javax.crypto.SecretKey;
+
+import org.mindrot.jbcrypt.BCrypt;
+
+import com.project021.demo1.database.Database;
+import com.project021.demo1.model.User;
 
 public class UserService {
     private final Database database;
@@ -18,6 +20,14 @@ public class UserService {
     }
 
     public void register(String username, String password) throws Exception {
+        if (username == null || username.trim().isEmpty()) {
+            throw new IllegalArgumentException("Username cannot be empty");
+        }
+        if (password == null || password.trim().isEmpty()) {
+            throw new IllegalArgumentException("Password cannot be empty");
+        }
+        validatePasswordStrength(password);
+        
         if (database.findByUsername(username).isPresent()) {
             throw new IllegalArgumentException("Username already exists");
         }
@@ -30,7 +40,7 @@ public class UserService {
 
         // Generate keys
         SecretKey masterKey = cryptoService.deriveMasterKey(password, salt);
-        
+
         SecretKey aesKey = cryptoService.generateAESKey();
         KeyPair rsaKeyPair = cryptoService.generateRSAKeyPair();
         SecretKey blowfishKey = cryptoService.generateBlowfishKey();
@@ -47,6 +57,25 @@ public class UserService {
         newUser.setEncryptedBlowfishKey(encryptedBlowfish);
 
         database.updateKeys(newUser);
+    }
+
+    /**
+     * Validates password strength requirements.
+     * Requirements: minimum 8 characters, at least one letter and one digit.
+     */
+    private void validatePasswordStrength(String password) {
+        if (password.length() < 8) {
+            throw new IllegalArgumentException("Password must be at least 8 characters long");
+        }
+        boolean hasLetter = false;
+        boolean hasDigit = false;
+        for (char c : password.toCharArray()) {
+            if (Character.isLetter(c)) hasLetter = true;
+            if (Character.isDigit(c)) hasDigit = true;
+        }
+        if (!hasLetter || !hasDigit) {
+            throw new IllegalArgumentException("Password must contain at least one letter and one digit");
+        }
     }
 
     public User login(String username, String password) {

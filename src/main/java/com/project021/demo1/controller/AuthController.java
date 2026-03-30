@@ -1,7 +1,13 @@
 package com.project021.demo1.controller;
 
+import javax.crypto.SecretKey;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.project021.demo1.model.User;
 import com.project021.demo1.utils.ServiceContainer;
+
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
@@ -10,10 +16,6 @@ import javafx.scene.control.Alert;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
 import javafx.stage.Stage;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
-import javax.crypto.SecretKey;
 
 public class AuthController {
     @FXML private TextField usernameField;
@@ -27,7 +29,7 @@ public class AuthController {
         String password = passwordField.getText().trim();
 
         if (username.isEmpty() || password.isEmpty()) {
-            showAlert("Please fill all fields!");
+            showError("Please fill all fields!");
             return;
         }
 
@@ -39,15 +41,15 @@ public class AuthController {
                 closeCurrentWindow();
             } catch (Exception e) {
                 logger.error("Error during login", e);
-                showAlert("Login failed: " + e.getMessage());
+                showError("Login failed: " + e.getMessage());
             }
         } else {
-            showAlert("Invalid credentials!");
+            showError("Invalid credentials!");
             passwordField.clear();
         }
     }
 
-    private void showAlert(String message) {
+    private void showError(String message) {
         Alert alert = new Alert(Alert.AlertType.ERROR);
         alert.setTitle("Error");
         alert.setHeaderText(null);
@@ -67,7 +69,7 @@ public class AuthController {
             stage.show();
         } catch (Exception e) {
             logger.error("Error loading registration window", e);
-            showAlert("Error loading registration window: " + e.getMessage());
+            showError("Error loading registration window: " + e.getMessage());
         }
     }
 
@@ -84,7 +86,7 @@ public class AuthController {
             stage.show();
         } catch (Exception e) {
             logger.error("Error loading main window", e);
-            showAlert("Error loading main window: " + e.getMessage());
+            showError("Error loading main window: " + e.getMessage());
         }
     }
 

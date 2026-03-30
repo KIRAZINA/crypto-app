@@ -1,24 +1,31 @@
 package com.project021.demo1.service;
 
-import com.project021.demo1.database.Database;
-import com.project021.demo1.model.User;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mindrot.jbcrypt.BCrypt;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-
-import javax.crypto.SecretKey;
-import javax.crypto.spec.SecretKeySpec;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.*;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mindrot.jbcrypt.BCrypt;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.*;
+import org.mockito.Mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import com.project021.demo1.database.Database;
+import com.project021.demo1.model.User;
 
 @ExtendWith(MockitoExtension.class)
 class UserServiceTest {
@@ -66,9 +73,10 @@ class UserServiceTest {
     @Test
     void testRegisterExistingUser() throws Exception {
         String username = "existing";
+        
         when(database.findByUsername(username)).thenReturn(Optional.of(new User(1, username, "hash", "salt")));
 
-        assertThrows(IllegalArgumentException.class, () -> userService.register(username, "pass"));
+        assertThrows(IllegalArgumentException.class, () -> userService.register(username, "password123"));
         verify(database, never()).save(any());
     }
 

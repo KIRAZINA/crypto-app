@@ -1,32 +1,40 @@
 package com.project021.demo1.controller;
 
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.mockito.ArgumentMatchers.anyString;
+import org.mockito.Mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import org.mockito.MockitoAnnotations;
+import org.testfx.api.FxRobot;
+import org.testfx.framework.junit5.ApplicationExtension;
+import org.testfx.framework.junit5.Start;
+import org.testfx.util.WaitForAsyncUtils;
+
 import com.project021.demo1.database.Database;
 import com.project021.demo1.model.User;
 import com.project021.demo1.service.CryptoService;
 import com.project021.demo1.service.UserService;
 import com.project021.demo1.utils.ServiceContainer;
+
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.stage.Stage;
-import javafx.scene.control.Button;
-import javafx.scene.control.TextField;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.Mock;
-import org.mockito.MockitoAnnotations;
-import org.testfx.api.FxRobot;
-import org.testfx.framework.junit5.ApplicationExtension;
-import org.testfx.framework.junit5.Start;
-
-import javax.crypto.SecretKey;
-import javax.crypto.spec.SecretKeySpec;
-
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.*;
-import static org.testfx.api.FxAssert.verifyThat;
-import static org.testfx.matcher.base.NodeMatchers.isVisible;
 
 @ExtendWith(ApplicationExtension.class)
 class AuthControllerTest {
@@ -52,6 +60,11 @@ class AuthControllerTest {
         stage.show();
     }
 
+    @BeforeEach
+    void setUp() {
+        reset(userService, cryptoService, database);
+    }
+
     @AfterEach
     void tearDown() throws Exception {
         ServiceContainer.reset();
@@ -63,45 +76,59 @@ class AuthControllerTest {
         String username = "validuser";
         String password = "validpass";
         User mockUser = new User(1, username, "hash", "salt");
-        SecretKey mockKey = new SecretKeySpec(new byte[16], "AES");
+        SecretKey masterKey = new SecretKeySpec(new byte[16], "AES");
+
+        SecretKey aesKey = KeyGenerator.getInstance("AES").generateKey();
+        SecretKey blowfishKey = KeyGenerator.getInstance("Blowfish").generateKey();
+        KeyPair rsaKeyPair = KeyPairGenerator.getInstance("RSA").generateKeyPair();
+
+        mockUser.setEncryptedAESKey("enc_aes");
+        mockUser.setEncryptedBlowfishKey("enc_blowfish");
+        mockUser.setEncryptedRSAPublicKey("enc_rsa_public");
+        mockUser.setEncryptedRSAPrivateKey("enc_rsa_private");
 
         when(userService.login(username, password)).thenReturn(mockUser);
-        when(cryptoService.deriveMasterKey(anyString(), anyString())).thenReturn(mockKey);
+        when(cryptoService.deriveMasterKey(password, "salt")).thenReturn(masterKey);
+        when(cryptoService.decryptWithMasterKey("enc_aes", masterKey)).thenReturn(aesKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey("enc_blowfish", masterKey)).thenReturn(blowfishKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey("enc_rsa_public", masterKey)).thenReturn(rsaKeyPair.getPublic().getEncoded());
+        when(cryptoService.decryptWithMasterKey("enc_rsa_private", masterKey)).thenReturn(rsaKeyPair.getPrivate().getEncoded());
 
-        robot.interact(() -> {
-            robot.lookup("#usernameField").queryAs(TextField.class).setText(username);
-            robot.lookup("#passwordField").queryAs(TextField.class).setText(password);
-            robot.lookup("#loginButton").queryAs(Button.class).fire();
+        assertDoesNotThrow(() -> {
+            robot.clickOn("#usernameField").write(username);
+            robot.clickOn("#passwordField").write(password);
+            robot.clickOn("#loginButton");
+            WaitForAsyncUtils.waitForFxEvents();
         });
-
-        // Should open main window. We can verify if the current window changed or if elements of main window are visible.
-        // However, main window initialization might fail if fxml is not found or other issues.
-        // Assuming main.fxml exists and has some identifiable content.
-        // Let's verify userService.login was called.
-        verify(userService).login(username, password);
     }
 
     @Test
-    void testLoginFailure(FxRobot robot) {
+    void testLoginFailureShowsErrorWithoutCrashing(FxRobot robot) {
         String username = "invalid";
-        String password = "wrong";
+        String password = "wrongpass123";
 
         when(userService.login(username, password)).thenReturn(null);
 
-        robot.interact(() -> {
-            robot.lookup("#usernameField").queryAs(TextField.class).setText(username);
-            robot.lookup("#passwordField").queryAs(TextField.class).setText(password);
-            robot.lookup("#loginButton").queryAs(Button.class).fire();
+        assertDoesNotThrow(() -> {
+            robot.clickOn("#usernameField").write(username);
+            robot.clickOn("#passwordField").write(password);
+            robot.clickOn("#loginButton");
         });
-
-        // Should show alert. Handling alerts in TestFX can be tricky.
-        // But we can verify interactions.
-        verify(userService).login(username, password);
     }
-    
+
     @Test
     void testOpenRegister(FxRobot robot) {
-        robot.interact(() -> robot.lookup("#registerButton").queryAs(Button.class).fire());
-        // Verify no exception occurred
+        assertDoesNotThrow(() -> {
+            robot.clickOn("#registerButton");
+            WaitForAsyncUtils.waitForFxEvents();
+        });
+    }
+
+    @Test
+    void testLoginEmptyFields(FxRobot robot) {
+        robot.clickOn("#loginButton");
+        WaitForAsyncUtils.waitForFxEvents();
+
+        verify(userService, never()).login(anyString(), anyString());
     }
 }

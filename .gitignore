@@ -4,6 +4,7 @@ target/
 !**/src/test/**/target/
 
 ### IntelliJ IDEA ###
+.idea/
 .idea/modules.xml
 .idea/jarRepositories.xml
 .idea/compiler.xml
@@ -17,7 +18,7 @@ target/
 .classpath
 .factorypath
 .project
-.settings
+.settings/
 .springBeans
 .sts4-cache
 
@@ -34,12 +35,19 @@ build/
 ### VS Code ###
 .vscode/
 
-### Mac OS ###
-.DS_Store
+### Local Tooling ###
+.qwen/
+*.orig
 
+### OS Files ###
+.DS_Store
+Thumbs.db
+
+### Local Config ###
 src/main/resources/com/project021/demo1/database.properties
 
+### Runtime / Generated Data ###
 *.db
-.idea/
+*.log
 out/
 *.jar

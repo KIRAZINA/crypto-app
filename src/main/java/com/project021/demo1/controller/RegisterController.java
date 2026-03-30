@@ -1,6 +1,7 @@
 package com.project021.demo1.controller;
 
 import com.project021.demo1.utils.ServiceContainer;
+
 import javafx.fxml.FXML;
 import javafx.scene.control.Alert;
 import javafx.scene.control.PasswordField;
@@ -19,12 +20,12 @@ public class RegisterController {
         String confirm = confirmPasswordField.getText().trim();
 
         if (username.isEmpty() || password.isEmpty()) {
-            showAlert("Username and password cannot be empty!");
+            showError("Username and password cannot be empty!");
             return;
         }
 
         if (!password.equals(confirm)) {
-            showAlert("Passwords do not match!");
+            showError("Passwords do not match!");
             return;
         }
 
@@ -33,13 +34,13 @@ public class RegisterController {
             showSuccess("Registration successful!");
             closeWindow();
         } catch (IllegalArgumentException e) {
-            showAlert(e.getMessage());
+            showError(e.getMessage());
         } catch (Exception e) {
-            showAlert("Registration error: " + e.getMessage());
+            showError("Registration error: " + e.getMessage());
         }
     }
 
-    private void showAlert(String message) {
+    private void showError(String message) {
         Alert alert = new Alert(Alert.AlertType.ERROR);
         alert.setTitle("Error");
         alert.setHeaderText(null);
