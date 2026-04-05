@@ -6,6 +6,7 @@ import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
+import java.util.Objects;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -76,8 +77,8 @@ public class MainController {
     }
 
     public void initSession(User user, SecretKey masterKey) {
-        this.currentUser = user;
-        this.masterKey = masterKey;
+        this.currentUser = Objects.requireNonNull(user, "User cannot be null");
+        this.masterKey = Objects.requireNonNull(masterKey, "Master key cannot be null");
         logger.info("Logged in as: {}", user.getUsername());
         try {
             decryptAndLoadUserKeys();

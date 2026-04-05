@@ -45,9 +45,11 @@ Thumbs.db
 
 ### Local Config ###
 src/main/resources/com/project021/demo1/database.properties
+!src/main/resources/com/project021/demo1/database.properties.example
 
 ### Runtime / Generated Data ###
 *.db
 *.log
 out/
 *.jar
+dependency-reduced-pom.xml

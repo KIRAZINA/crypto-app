@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 import javax.crypto.SecretKey;
@@ -92,8 +93,8 @@ public class FileEncryptController {
     }
 
     public void initSession(User user, SecretKey masterKey) {
-        this.currentUser = user;
-        this.masterKey = masterKey;
+        this.currentUser = Objects.requireNonNull(user, "User cannot be null");
+        this.masterKey = Objects.requireNonNull(masterKey, "Master key cannot be null");
         logger.info("File encryption session started for user: {}", user.getUsername());
         loadEncryptionHistory();
     }
@@ -321,7 +322,7 @@ public class FileEncryptController {
 
     private void loadEncryptionHistory() {
         List<EncryptedFile> files = ServiceContainer.getDatabase().getEncryptedFilesByUserId(currentUser.getId());
-        historyTable.getItems().setAll(files);
+        Platform.runLater(() -> historyTable.getItems().setAll(files));
     }
 
     @FXML

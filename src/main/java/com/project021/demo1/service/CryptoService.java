@@ -3,6 +3,7 @@ package com.project021.demo1.service;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.security.spec.KeySpec;
 import java.util.Base64;
@@ -16,7 +17,12 @@ import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 public class CryptoService {
+
+    private static final Logger logger = LoggerFactory.getLogger(CryptoService.class);
 
     private static final int SALT_LENGTH = 16;
     private static final int ITERATIONS = 65536;
@@ -24,6 +30,9 @@ public class CryptoService {
     private static final int GCM_IV_LENGTH = 12;
     private static final int GCM_TAG_LENGTH = 128;
     private static final int BLOWFISH_IV_LENGTH = 8;
+    private static final int RSA_MAX_PLAINTEXT_BYTES = 190; // RSA-2048 with OAEP-SHA256
+    private static final int HMAC_KEY_LENGTH = 256;
+    private static final int HMAC_LENGTH = 32; // SHA-256 HMAC
 
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -98,7 +107,7 @@ public class CryptoService {
 
     public SecretKey generateAESKey() throws Exception {
         KeyGenerator keyGen = KeyGenerator.getInstance("AES");
-        keyGen.init(128);
+        keyGen.init(256);
         return keyGen.generateKey();
     }
 
@@ -145,34 +154,75 @@ public class CryptoService {
         byte[] iv = new byte[BLOWFISH_IV_LENGTH];
         secureRandom.nextBytes(iv);
         IvParameterSpec ivSpec = new IvParameterSpec(iv);
-        
+
         Cipher cipher = Cipher.getInstance("Blowfish/CBC/PKCS5Padding");
         cipher.init(Cipher.ENCRYPT_MODE, key, ivSpec);
         byte[] cipherText = cipher.doFinal(input.getBytes(StandardCharsets.UTF_8));
-        
-        byte[] output = new byte[iv.length + cipherText.length];
+
+        // Generate HMAC for integrity check (Encrypt-then-MAC)
+        byte[] ivAndCipher = new byte[iv.length + cipherText.length];
+        System.arraycopy(iv, 0, ivAndCipher, 0, iv.length);
+        System.arraycopy(cipherText, 0, ivAndCipher, iv.length, cipherText.length);
+        byte[] hmac = computeHMAC(ivAndCipher, key);
+
+        byte[] output = new byte[iv.length + cipherText.length + hmac.length];
         System.arraycopy(iv, 0, output, 0, iv.length);
         System.arraycopy(cipherText, 0, output, iv.length, cipherText.length);
+        System.arraycopy(hmac, 0, output, iv.length + cipherText.length, hmac.length);
         return Base64.getEncoder().encodeToString(output);
     }
 
     public String decryptBlowfish(String input, SecretKey key) throws Exception {
         byte[] decoded = Base64.getDecoder().decode(input);
-        byte[] iv = new byte[BLOWFISH_IV_LENGTH];
-        System.arraycopy(decoded, 0, iv, 0, iv.length);
-        byte[] cipherText = new byte[decoded.length - iv.length];
-        System.arraycopy(decoded, iv.length, cipherText, 0, cipherText.length);
+        int cipherTextLength = decoded.length - BLOWFISH_IV_LENGTH - HMAC_LENGTH;
         
+        if (cipherTextLength <= 0) {
+            throw new IllegalArgumentException("Invalid encrypted data format");
+        }
+
+        byte[] iv = new byte[BLOWFISH_IV_LENGTH];
+        byte[] cipherText = new byte[cipherTextLength];
+        byte[] receivedHmac = new byte[HMAC_LENGTH];
+
+        System.arraycopy(decoded, 0, iv, 0, iv.length);
+        System.arraycopy(decoded, iv.length, cipherText, 0, cipherText.length);
+        System.arraycopy(decoded, iv.length + cipherText.length, receivedHmac, 0, receivedHmac.length);
+
+        // Verify HMAC before decryption
+        byte[] ivAndCipher = new byte[iv.length + cipherText.length];
+        System.arraycopy(iv, 0, ivAndCipher, 0, iv.length);
+        System.arraycopy(cipherText, 0, ivAndCipher, iv.length, cipherText.length);
+        byte[] computedHmac = computeHMAC(ivAndCipher, key);
+
+        if (!MessageDigest.isEqual(receivedHmac, computedHmac)) {
+            throw new SecurityException("Data integrity check failed. The data may have been tampered with.");
+        }
+
         IvParameterSpec ivSpec = new IvParameterSpec(iv);
         Cipher cipher = Cipher.getInstance("Blowfish/CBC/PKCS5Padding");
         cipher.init(Cipher.DECRYPT_MODE, key, ivSpec);
         return new String(cipher.doFinal(cipherText), StandardCharsets.UTF_8);
     }
+
+    private byte[] computeHMAC(byte[] data, SecretKey key) throws Exception {
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        SecretKeySpec hmacKey = new SecretKeySpec(key.getEncoded(), "HmacSHA256");
+        mac.init(hmacKey);
+        return mac.doFinal(data);
+    }
     
     public String encryptRSA(String input, java.security.PublicKey key) throws Exception {
+        byte[] inputBytes = input.getBytes(StandardCharsets.UTF_8);
+        if (inputBytes.length > RSA_MAX_PLAINTEXT_BYTES) {
+            throw new IllegalArgumentException(
+                "Input too large for RSA encryption. Maximum " + RSA_MAX_PLAINTEXT_BYTES +
+                " bytes allowed, but input is " + inputBytes.length + " bytes. " +
+                "Use AES or Blowfish for larger data."
+            );
+        }
         Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
         cipher.init(Cipher.ENCRYPT_MODE, key);
-        byte[] cipherText = cipher.doFinal(input.getBytes(StandardCharsets.UTF_8));
+        byte[] cipherText = cipher.doFinal(inputBytes);
         return Base64.getEncoder().encodeToString(cipherText);
     }
 
@@ -197,7 +247,7 @@ public class CryptoService {
                     java.util.Arrays.fill(keyBytes, (byte) 0);
                 }
             } catch (Exception e) {
-                // Cannot clear key via reflection, skip silently
+                logger.warn("Unable to securely clear key from memory: {}", e.getMessage());
             }
         }
     }

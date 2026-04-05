@@ -1,0 +1,11 @@
+# Database Configuration Example
+# Copy this file to database.properties and adjust as needed.
+
+# JDBC driver for SQLite
+db.driver=org.sqlite.JDBC
+
+# Database URL - change the filename/path as needed
+db.url=jdbc:sqlite:crypto.db
+
+# Schema version (for future migrations)
+db.schema.version=1

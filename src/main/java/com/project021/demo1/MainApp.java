@@ -1,11 +1,12 @@
 package com.project021.demo1;
 
+import com.project021.demo1.utils.ServiceContainer;
+
 import javafx.application.Application;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.stage.Stage;
-import com.project021.demo1.utils.ServiceContainer;
 
 public class MainApp extends Application {
     @Override
@@ -17,13 +18,17 @@ public class MainApp extends Application {
         primaryStage.show();
 
     }
-    
+
     @Override
     public void stop() throws Exception {
-        if (ServiceContainer.getDatabase() != null) {
-            ServiceContainer.getDatabase().close();
+        try {
+            if (ServiceContainer.getDatabase() != null) {
+                ServiceContainer.getDatabase().close();
+            }
+        } finally {
+            ServiceContainer.reset();
+            super.stop();
         }
-        super.stop();
     }
     public static void main(String[] args) {
         launch(args);

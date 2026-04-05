@@ -33,19 +33,23 @@ public class AuthController {
             return;
         }
 
-        User user = ServiceContainer.getUserService().login(username, password);
-        if (user != null) {
-            try {
+        try {
+            User user = ServiceContainer.getUserService().login(username, password);
+            if (user != null) {
                 SecretKey masterKey = ServiceContainer.getCryptoService().deriveMasterKey(password, user.getSalt());
                 openMainWindow(user, masterKey);
                 closeCurrentWindow();
-            } catch (Exception e) {
-                logger.error("Error during login", e);
-                showError("Login failed: " + e.getMessage());
+            } else {
+                showError("Invalid credentials!");
+                passwordField.clear();
             }
-        } else {
-            showError("Invalid credentials!");
+        } catch (IllegalStateException e) {
+            // Account locked due to rate limiting
+            showError(e.getMessage());
             passwordField.clear();
+        } catch (Exception e) {
+            logger.error("Error during login", e);
+            showError("Login failed: " + e.getMessage());
         }
     }
 

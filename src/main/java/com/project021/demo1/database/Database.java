@@ -27,25 +27,43 @@ public class Database {
 
     public Database() {
         try {
-            InputStream input = Database.class.getResourceAsStream("/com/project021/demo1/database.properties");
-            if (input == null) {
-                throw new RuntimeException("Configuration file not found!");
-            }
-            Properties prop = new Properties();
-            prop.load(input);
+            Properties prop = loadDatabaseProperties();
 
             HikariConfig config = new HikariConfig();
-            config.setJdbcUrl(prop.getProperty("db.url"));
-            config.setDriverClassName(prop.getProperty("db.driver"));
+            config.setJdbcUrl(prop.getProperty("db.url", "jdbc:sqlite:crypto.db"));
+            config.setDriverClassName(prop.getProperty("db.driver", "org.sqlite.JDBC"));
             config.setMaximumPoolSize(10);
             config.setPoolName("CryptoAppPool");
-            
+
             this.dataSource = new HikariDataSource(config);
             initializeDatabase();
         } catch (Exception e) {
             logger.error("Database initialization failed", e);
             throw new RuntimeException("Database initialization error", e);
         }
+    }
+
+    private Properties loadDatabaseProperties() {
+        Properties prop = new Properties();
+        InputStream input = Database.class.getResourceAsStream("/com/project021/demo1/database.properties");
+
+        if (input == null) {
+            logger.warn("database.properties not found, using defaults (jdbc:sqlite:crypto.db)");
+            prop.setProperty("db.driver", "org.sqlite.JDBC");
+            prop.setProperty("db.url", "jdbc:sqlite:crypto.db");
+            prop.setProperty("db.schema.version", "1");
+        } else {
+            try {
+                prop.load(input);
+                input.close();
+            } catch (Exception e) {
+                logger.warn("Failed to load database.properties, using defaults", e);
+                prop.setProperty("db.driver", "org.sqlite.JDBC");
+                prop.setProperty("db.url", "jdbc:sqlite:crypto.db");
+                prop.setProperty("db.schema.version", "1");
+            }
+        }
+        return prop;
     }
 
     private void initializeDatabase() {
