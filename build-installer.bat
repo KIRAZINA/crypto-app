@@ -45,7 +45,7 @@ if errorlevel 1 (
 echo.
 
 REM Check if the shaded JAR was created
-set "SHADED_JAR=target\CryptoApp-1.0.0.jar"
+set "SHADED_JAR=target\CryptoApp-1.0.1.jar"
 if not exist "%SHADED_JAR%" (
     echo ERROR: Shaded JAR not found at %SHADED_JAR%
     echo Make sure the 'dist-jar' profile ran successfully.
@@ -82,10 +82,10 @@ echo.
 "%JAVA_HOME%\bin\jpackage" ^
     --type exe ^
     --input target\dependencies ^
-    --main-jar CryptoApp-1.0.0.jar ^
+    --main-jar CryptoApp-1.0.1.jar ^
     --main-class com.project021.demo1.Launcher ^
     --name CryptoApp ^
-    --app-version 1.0.0 ^
+    --app-version 1.0.1 ^
     --vendor "Project021" ^
     --description "Desktop JavaFX application for text and file encryption/decryption" ^
     --win-dir target\installer ^
@@ -106,7 +106,7 @@ if errorlevel 1 (
     echo.
     echo Alternative: Use the portable JAR distribution instead.
     echo Run: mvn clean package -Pdist-jar
-    echo The JAR will be in: target\CryptoApp-1.0.0.jar
+    echo The JAR will be in: target\CryptoApp-1.0.1.jar
     echo.
     pause
     exit /b 1
@@ -127,7 +127,7 @@ echo   Distribution ready!
 echo =============================================
 echo.
 echo To distribute as ZIP:
-echo   1. Create a folder: CryptoApp-1.0.0
+echo   1. Create a folder: CryptoApp-1.0.1
 echo   2. Copy the installer EXE into it
 echo   3. Add README.md and LICENSE
 echo   4. Zip the folder

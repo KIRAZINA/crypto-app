@@ -6,7 +6,7 @@
 
     <groupId>com.project021</groupId>
     <artifactId>crypto-app</artifactId>
-    <version>1.0.0</version>
+    <version>1.0.1</version>
     <name>Crypto App</name>
     <description>Desktop JavaFX application for text and file encryption/decryption with user authentication</description>
     <url>https://github.com/KIRAZINA/crypto-app</url>

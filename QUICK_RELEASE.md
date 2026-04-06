@@ -1,4 +1,4 @@
-# 🚀 Quick Release Guide — Crypto App v1.0.0
+# 🚀 Quick Release Guide — Crypto App v1.0.1
 
 ## How to Create a Release
 

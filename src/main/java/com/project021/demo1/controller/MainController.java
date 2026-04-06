@@ -59,6 +59,10 @@ public class MainController {
 
     @FXML
     private void handleFileEncryption() {
+        if (currentUser == null || masterKey == null) {
+            showError("Session not initialized. Please log in again.");
+            return;
+        }
         try {
             FXMLLoader loader = new FXMLLoader(getClass().getResource("/com/project021/demo1/views/file_encrypt.fxml"));
             Parent root = loader.load();

@@ -29,6 +29,7 @@
 /* Inputs */
 .text-field, .password-field, .text-area {
     -fx-background-color: rgba(255, 255, 255, 0.05); /* Glass effect */
+    -fx-control-inner-background: #2D3447; /* Dark background for text areas */
     -fx-text-fill: #FFFFFF;
     -fx-prompt-text-fill: #808080;
     -fx-background-radius: 10;

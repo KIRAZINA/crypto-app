@@ -17,7 +17,7 @@ if errorlevel 1 (
 echo.
 
 REM Check if the JAR was created
-set "JAR=target\CryptoApp-1.0.0.jar"
+set "JAR=target\CryptoApp-1.0.1.jar"
 if not exist "%JAR%" (
     echo ERROR: JAR not found at %JAR%
     pause
@@ -28,7 +28,7 @@ echo [2/3] JAR created: %JAR%
 echo.
 
 REM Create distribution folder
-set "DIST_DIR=target\CryptoApp-1.0.0-Portable"
+set "DIST_DIR=target\CryptoApp-1.0.1-Portable"
 echo [3/3] Creating distribution package...
 
 rmdir /s /q "%DIST_DIR%" 2>nul
@@ -42,7 +42,7 @@ REM Create run script
 (
 echo @echo off
 echo echo Starting Crypto App...
-echo java -jar CryptoApp-1.0.0.jar
+echo java -jar CryptoApp-1.0.1.jar
 echo if errorlevel 1 ^(
 echo     echo.
 echo     echo ERROR: Failed to start the application.

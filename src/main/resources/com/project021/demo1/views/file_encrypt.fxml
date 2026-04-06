@@ -61,7 +61,7 @@
                     
                     <HBox spacing="20" alignment="CENTER">
                         <Button fx:id="encryptFileButton" text="🔒 Encrypt File" onAction="#handleEncryptFile" 
-                                disabled="true" styleClass="primary-button"/>
+                                disable="true" styleClass="primary-button"/>
                     </HBox>
                     
                     <Label fx:id="encryptStatusLabel" text="" styleClass="status-label"/>
@@ -97,7 +97,7 @@
                     
                     <HBox spacing="20" alignment="CENTER">
                         <Button fx:id="decryptFileButton" text="🔓 Decrypt File" onAction="#handleDecryptFile" 
-                                disabled="true" styleClass="primary-button"/>
+                                disable="true" styleClass="primary-button"/>
                     </HBox>
                     
                     <Label fx:id="decryptStatusLabel" text="" styleClass="status-label"/>

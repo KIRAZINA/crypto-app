@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.1] — 2026-04-06
+
+### 🐛 Bug Fixes
+
+#### User Interface
+- Fixed text visibility in input/output fields by setting dark background for TextArea controls
+- Fixed FXML loading error in file encryption window by correcting button disable property
+
+#### Stability
+- Added session validation before opening file encryption window
+- Improved error handling for encryption history loading
+
+---
+
 ## [1.0.0] — 2026-04-05
 
 ### 🎉 Initial Release

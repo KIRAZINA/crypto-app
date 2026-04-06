@@ -96,7 +96,12 @@ public class FileEncryptController {
         this.currentUser = Objects.requireNonNull(user, "User cannot be null");
         this.masterKey = Objects.requireNonNull(masterKey, "Master key cannot be null");
         logger.info("File encryption session started for user: {}", user.getUsername());
-        loadEncryptionHistory();
+        try {
+            loadEncryptionHistory();
+        } catch (Exception e) {
+            logger.error("Failed to load encryption history", e);
+            showAlert(Alert.AlertType.ERROR, "Initialization Error", "Failed to load encryption history: " + e.getMessage());
+        }
     }
 
     @FXML
