@@ -19,6 +19,7 @@ import com.project021.demo1.service.FileEncryptionService;
 import com.project021.demo1.utils.ServiceContainer;
 
 import javafx.application.Platform;
+import javafx.concurrent.Task;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
@@ -81,6 +82,7 @@ public class FileEncryptController {
 
     private User currentUser;
     private SecretKey masterKey;
+    private SecretKey fileKey;
     private File selectedEncryptFile;
     private File selectedDecryptFile;
 
@@ -95,6 +97,22 @@ public class FileEncryptController {
     public void initSession(User user, SecretKey masterKey) {
         this.currentUser = Objects.requireNonNull(user, "User cannot be null");
         this.masterKey = Objects.requireNonNull(masterKey, "Master key cannot be null");
+
+        // Decrypt the dedicated file-encryption key from the user's record
+        try {
+            String encFileKey = user.getEncryptedFileKey();
+            if (encFileKey != null && !encFileKey.isEmpty()) {
+                byte[] fileKeyBytes = cryptoService.decryptWithMasterKey(encFileKey, masterKey);
+                this.fileKey = new javax.crypto.spec.SecretKeySpec(fileKeyBytes, "AES");
+            } else {
+                throw new IllegalStateException("File encryption key not found for user");
+            }
+        } catch (Exception e) {
+            logger.error("Failed to decrypt file encryption key", e);
+            showAlert(Alert.AlertType.ERROR, "Initialization Error",
+                    "Failed to load file encryption key: " + e.getMessage());
+        }
+
         logger.info("File encryption session started for user: {}", user.getUsername());
         try {
             loadEncryptionHistory();
@@ -233,50 +251,78 @@ public class FileEncryptController {
             return;
         }
 
-        try {
-            DirectoryChooser dirChooser = new DirectoryChooser();
-            dirChooser.setTitle("Select Destination Folder");
-            File destDir = dirChooser.showDialog(encryptDropZone.getScene().getWindow());
+        DirectoryChooser dirChooser = new DirectoryChooser();
+        dirChooser.setTitle("Select Destination Folder");
+        File destDir = dirChooser.showDialog(encryptDropZone.getScene().getWindow());
 
-            if (destDir == null) return;
+        if (destDir == null) return;
 
-            String outputFileName = selectedEncryptFile.getName() + ".enc";
-            File outputFile = new File(destDir, outputFileName);
+        String outputFileName = selectedEncryptFile.getName() + ".enc";
+        File outputFile = new File(destDir, outputFileName);
 
-            encryptProgressBar.setVisible(true);
-            encryptProgressLabel.setVisible(true);
-            encryptFileButton.setDisable(true);
+        encryptProgressBar.setVisible(true);
+        encryptProgressLabel.setVisible(true);
+        encryptFileButton.setDisable(true);
+        backButton.setDisable(true);
 
-            fileEncryptionService.encryptFile(selectedEncryptFile, outputFile, masterKey, progress -> {
-                Platform.runLater(() -> {
-                    encryptProgressBar.setProgress(progress);
-                    encryptProgressLabel.setText(String.format("Encrypting: %.0f%%", progress * 100));
-                });
-            });
+        Task<Void> encryptTask = new Task<>() {
+            @Override
+            protected Void call() throws Exception {
+                fileEncryptionService.encryptFile(selectedEncryptFile, outputFile, fileKey,
+                    progress -> {
+                        updateProgress(progress, 1.0);
+                        updateMessage(String.format("Encrypting: %.0f%%", progress * 100));
+                    });
+                return null;
+            }
+        };
 
-            // Save to database
-            EncryptedFile encFile = new EncryptedFile(
-                    currentUser.getId(),
-                    selectedEncryptFile.getName(),
-                    outputFile.getAbsolutePath(),
-                    "AES-256-GCM",
-                    outputFile.length()
-            );
-            ServiceContainer.getDatabase().saveEncryptedFile(encFile);
+        encryptProgressBar.progressProperty().bind(encryptTask.progressProperty());
+        encryptProgressLabel.textProperty().bind(encryptTask.messageProperty());
 
-            encryptStatusLabel.setText("✅ File encrypted successfully: " + outputFile.getAbsolutePath());
-            showAlert(Alert.AlertType.INFORMATION, "Success", "File encrypted successfully!\nSaved to: " + outputFile.getAbsolutePath());
-            loadEncryptionHistory();
+        encryptTask.setOnSucceeded(e -> {
+            try {
+                EncryptedFile encFile = new EncryptedFile(
+                        currentUser.getId(),
+                        selectedEncryptFile.getName(),
+                        outputFile.getAbsolutePath(),
+                        "AES-256-GCM",
+                        outputFile.length()
+                );
+                ServiceContainer.getDatabase().saveEncryptedFile(encFile);
 
-        } catch (Exception e) {
-            logger.error("Encryption error", e);
-            encryptStatusLabel.setText("❌ Error: " + e.getMessage());
-            showAlert(Alert.AlertType.ERROR, "Encryption Error", "Failed to encrypt file: " + e.getMessage());
-        } finally {
+                encryptStatusLabel.setText("✅ File encrypted successfully: " + outputFile.getAbsolutePath());
+                showAlert(Alert.AlertType.INFORMATION, "Success",
+                        "File encrypted successfully!\nSaved to: " + outputFile.getAbsolutePath());
+                loadEncryptionHistory();
+            } catch (Exception ex) {
+                logger.error("Error saving encrypted file record", ex);
+                encryptStatusLabel.setText("❌ Error saving record: " + ex.getMessage());
+            } finally {
+                encryptProgressBar.progressProperty().unbind();
+                encryptProgressLabel.textProperty().unbind();
+                encryptProgressBar.setVisible(false);
+                encryptProgressLabel.setVisible(false);
+                encryptFileButton.setDisable(false);
+                backButton.setDisable(false);
+            }
+        });
+
+        encryptTask.setOnFailed(e -> {
+            Throwable ex = encryptTask.getException();
+            logger.error("Encryption error", ex);
+            encryptStatusLabel.setText("❌ Error: " + (ex.getMessage() != null ? ex.getMessage() : "Unknown error"));
+            showAlert(Alert.AlertType.ERROR, "Encryption Error",
+                    "Failed to encrypt file: " + (ex.getMessage() != null ? ex.getMessage() : "Unknown error"));
+            encryptProgressBar.progressProperty().unbind();
+            encryptProgressLabel.textProperty().unbind();
             encryptProgressBar.setVisible(false);
             encryptProgressLabel.setVisible(false);
             encryptFileButton.setDisable(false);
-        }
+            backButton.setDisable(false);
+        });
+
+        new Thread(encryptTask, "file-encrypt-worker").start();
     }
 
     @FXML
@@ -286,43 +332,66 @@ public class FileEncryptController {
             return;
         }
 
-        try {
-            DirectoryChooser dirChooser = new DirectoryChooser();
-            dirChooser.setTitle("Select Destination Folder");
-            File destDir = dirChooser.showDialog(decryptDropZone.getScene().getWindow());
+        DirectoryChooser dirChooser = new DirectoryChooser();
+        dirChooser.setTitle("Select Destination Folder");
+        File destDir = dirChooser.showDialog(decryptDropZone.getScene().getWindow());
 
-            if (destDir == null) return;
+        if (destDir == null) return;
 
-            // Remove .enc extension
-            String originalName = selectedDecryptFile.getName();
-            if (originalName.endsWith(".enc")) {
-                originalName = originalName.substring(0, originalName.length() - 4);
+        // Remove .enc extension
+        String originalName = selectedDecryptFile.getName();
+        if (originalName.endsWith(".enc")) {
+            originalName = originalName.substring(0, originalName.length() - 4);
+        }
+        File outputFile = new File(destDir, originalName);
+
+        decryptProgressBar.setVisible(true);
+        decryptProgressLabel.setVisible(true);
+        decryptFileButton.setDisable(true);
+        backButton.setDisable(true);
+
+        Task<Void> decryptTask = new Task<>() {
+            @Override
+            protected Void call() throws Exception {
+                fileEncryptionService.decryptFile(selectedDecryptFile, outputFile, fileKey,
+                    progress -> {
+                        updateProgress(progress, 1.0);
+                        updateMessage(String.format("Decrypting: %.0f%%", progress * 100));
+                    });
+                return null;
             }
-            File outputFile = new File(destDir, originalName);
+        };
 
-            decryptProgressBar.setVisible(true);
-            decryptProgressLabel.setVisible(true);
-            decryptFileButton.setDisable(true);
+        decryptProgressBar.progressProperty().bind(decryptTask.progressProperty());
+        decryptProgressLabel.textProperty().bind(decryptTask.messageProperty());
 
-            fileEncryptionService.decryptFile(selectedDecryptFile, outputFile, masterKey, progress -> {
-                Platform.runLater(() -> {
-                    decryptProgressBar.setProgress(progress);
-                    decryptProgressLabel.setText(String.format("Decrypting: %.0f%%", progress * 100));
-                });
-            });
-
+        decryptTask.setOnSucceeded(e -> {
             decryptStatusLabel.setText("✅ File decrypted successfully: " + outputFile.getAbsolutePath());
-            showAlert(Alert.AlertType.INFORMATION, "Success", "File decrypted successfully!\nSaved to: " + outputFile.getAbsolutePath());
-
-        } catch (Exception e) {
-            logger.error("Decryption error", e);
-            decryptStatusLabel.setText("❌ Error: " + e.getMessage());
-            showAlert(Alert.AlertType.ERROR, "Decryption Error", "Failed to decrypt file: " + e.getMessage());
-        } finally {
+            showAlert(Alert.AlertType.INFORMATION, "Success",
+                    "File decrypted successfully!\nSaved to: " + outputFile.getAbsolutePath());
+            decryptProgressBar.progressProperty().unbind();
+            decryptProgressLabel.textProperty().unbind();
             decryptProgressBar.setVisible(false);
             decryptProgressLabel.setVisible(false);
             decryptFileButton.setDisable(false);
-        }
+            backButton.setDisable(false);
+        });
+
+        decryptTask.setOnFailed(e -> {
+            Throwable ex = decryptTask.getException();
+            logger.error("Decryption error", ex);
+            decryptStatusLabel.setText("❌ Error: " + (ex.getMessage() != null ? ex.getMessage() : "Unknown error"));
+            showAlert(Alert.AlertType.ERROR, "Decryption Error",
+                    "Failed to decrypt file: " + (ex.getMessage() != null ? ex.getMessage() : "Unknown error"));
+            decryptProgressBar.progressProperty().unbind();
+            decryptProgressLabel.textProperty().unbind();
+            decryptProgressBar.setVisible(false);
+            decryptProgressLabel.setVisible(false);
+            decryptFileButton.setDisable(false);
+            backButton.setDisable(false);
+        });
+
+        new Thread(decryptTask, "file-decrypt-worker").start();
     }
 
     private void loadEncryptionHistory() {

@@ -92,6 +92,13 @@ public class Database {
                 }
             }
 
+            // Add file_key column if migrating from older schema
+            ResultSet fileKeyCol = meta.getColumns(null, null, "users", "file_key");
+            if (!fileKeyCol.next()) {
+                stmt.execute("ALTER TABLE users ADD COLUMN file_key TEXT");
+                logger.info("Added file_key column to users table");
+            }
+
             // Create encrypted_files table if not exists
             tables = meta.getTables(null, null, "encrypted_files", null);
             if (!tables.next()) {
@@ -135,6 +142,7 @@ public class Database {
                     user.setEncryptedRSAPublicKey(rs.getString("rsa_public_key"));
                     user.setEncryptedRSAPrivateKey(rs.getString("rsa_private_key"));
                     user.setEncryptedBlowfishKey(rs.getString("blowfish_key"));
+                    user.setEncryptedFileKey(rs.getString("file_key"));
                     return Optional.of(user);
                 }
             }
@@ -147,13 +155,18 @@ public class Database {
     public User save(User user) throws SQLException {
         try (Connection conn = dataSource.getConnection();
              PreparedStatement pstmt = conn.prepareStatement(
-                     "INSERT INTO users(username, password_hash, salt) VALUES(?, ?, ?)", 
+                     "INSERT INTO users(username, password_hash, salt, aes_key, rsa_public_key, rsa_private_key, blowfish_key, file_key) VALUES(?, ?, ?, ?, ?, ?, ?, ?)", 
                      Statement.RETURN_GENERATED_KEYS)) {
 
             pstmt.setString(1, user.getUsername());
             pstmt.setString(2, user.getPasswordHash());
             pstmt.setString(3, user.getSalt());
-            
+            pstmt.setString(4, user.getEncryptedAESKey());
+            pstmt.setString(5, user.getEncryptedRSAPublicKey());
+            pstmt.setString(6, user.getEncryptedRSAPrivateKey());
+            pstmt.setString(7, user.getEncryptedBlowfishKey());
+            pstmt.setString(8, user.getEncryptedFileKey());
+
             int affectedRows = pstmt.executeUpdate();
             if (affectedRows == 0) {
                 throw new SQLException("Creating user failed, no rows affected.");
@@ -162,7 +175,13 @@ public class Database {
             try (ResultSet generatedKeys = pstmt.getGeneratedKeys()) {
                 if (generatedKeys.next()) {
                     int id = generatedKeys.getInt(1);
-                    return new User(id, user.getUsername(), user.getPasswordHash(), user.getSalt());
+                    User saved = new User(id, user.getUsername(), user.getPasswordHash(), user.getSalt());
+                    saved.setEncryptedAESKey(user.getEncryptedAESKey());
+                    saved.setEncryptedRSAPublicKey(user.getEncryptedRSAPublicKey());
+                    saved.setEncryptedRSAPrivateKey(user.getEncryptedRSAPrivateKey());
+                    saved.setEncryptedBlowfishKey(user.getEncryptedBlowfishKey());
+                    saved.setEncryptedFileKey(user.getEncryptedFileKey());
+                    return saved;
                 } else {
                     throw new SQLException("Creating user failed, no ID obtained.");
                 }

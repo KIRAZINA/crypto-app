@@ -12,6 +12,7 @@ public class User {
     private String encryptedRSAPublicKey;
     private String encryptedRSAPrivateKey;
     private String encryptedBlowfishKey;
+    private String encryptedFileKey;
 
     public User(int id, String username, String passwordHash, String salt) {
         validateUsername(username);
@@ -80,6 +81,14 @@ public class User {
 
     public void setEncryptedBlowfishKey(String encryptedBlowfishKey) {
         this.encryptedBlowfishKey = encryptedBlowfishKey;
+    }
+
+    public String getEncryptedFileKey() {
+        return encryptedFileKey;
+    }
+
+    public void setEncryptedFileKey(String encryptedFileKey) {
+        this.encryptedFileKey = encryptedFileKey;
     }
 
     @Override

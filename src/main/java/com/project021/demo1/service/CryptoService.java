@@ -151,12 +151,17 @@ public class CryptoService {
     }
 
     public String encryptBlowfish(String input, SecretKey key) throws Exception {
+        // Derive encryption subkey so the same raw key is not used for both
+        // Blowfish/CBC encryption and HMAC-SHA256.
+        byte[] encSubKeyBytes = deriveSubKey(key, "encryption");
+        SecretKeySpec cipherKey = new SecretKeySpec(encSubKeyBytes, "Blowfish");
+
         byte[] iv = new byte[BLOWFISH_IV_LENGTH];
         secureRandom.nextBytes(iv);
         IvParameterSpec ivSpec = new IvParameterSpec(iv);
 
         Cipher cipher = Cipher.getInstance("Blowfish/CBC/PKCS5Padding");
-        cipher.init(Cipher.ENCRYPT_MODE, key, ivSpec);
+        cipher.init(Cipher.ENCRYPT_MODE, cipherKey, ivSpec);
         byte[] cipherText = cipher.doFinal(input.getBytes(StandardCharsets.UTF_8));
 
         // Generate HMAC for integrity check (Encrypt-then-MAC)
@@ -188,7 +193,7 @@ public class CryptoService {
         System.arraycopy(decoded, iv.length, cipherText, 0, cipherText.length);
         System.arraycopy(decoded, iv.length + cipherText.length, receivedHmac, 0, receivedHmac.length);
 
-        // Verify HMAC before decryption
+        // Verify HMAC before decryption (uses authentication subkey internally)
         byte[] ivAndCipher = new byte[iv.length + cipherText.length];
         System.arraycopy(iv, 0, ivAndCipher, 0, iv.length);
         System.arraycopy(cipherText, 0, ivAndCipher, iv.length, cipherText.length);
@@ -198,15 +203,29 @@ public class CryptoService {
             throw new SecurityException("Data integrity check failed. The data may have been tampered with.");
         }
 
+        // Derive encryption subkey for decryption
+        byte[] encSubKeyBytes = deriveSubKey(key, "encryption");
+        SecretKeySpec cipherKey = new SecretKeySpec(encSubKeyBytes, "Blowfish");
+
         IvParameterSpec ivSpec = new IvParameterSpec(iv);
         Cipher cipher = Cipher.getInstance("Blowfish/CBC/PKCS5Padding");
-        cipher.init(Cipher.DECRYPT_MODE, key, ivSpec);
+        cipher.init(Cipher.DECRYPT_MODE, cipherKey, ivSpec);
         return new String(cipher.doFinal(cipherText), StandardCharsets.UTF_8);
     }
 
-    private byte[] computeHMAC(byte[] data, SecretKey key) throws Exception {
+    private byte[] deriveSubKey(SecretKey sourceKey, String context) throws Exception {
         javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
-        SecretKeySpec hmacKey = new SecretKeySpec(key.getEncoded(), "HmacSHA256");
+        SecretKeySpec hmacKey = new SecretKeySpec(sourceKey.getEncoded(), "HmacSHA256");
+        mac.init(hmacKey);
+        return mac.doFinal(context.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private byte[] computeHMAC(byte[] data, SecretKey blowfishKey) throws Exception {
+        // Derive authentication subkey so the same raw key is not used for
+        // both Blowfish/CBC encryption and HMAC-SHA256.
+        byte[] authSubKeyBytes = deriveSubKey(blowfishKey, "authentication");
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        SecretKeySpec hmacKey = new SecretKeySpec(authSubKeyBytes, "HmacSHA256");
         mac.init(hmacKey);
         return mac.doFinal(data);
     }

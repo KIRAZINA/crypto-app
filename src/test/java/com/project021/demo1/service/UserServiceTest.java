@@ -12,12 +12,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mindrot.jbcrypt.BCrypt;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -36,6 +39,9 @@ class UserServiceTest {
     @Mock
     private CryptoService cryptoService;
 
+    @Captor
+    private ArgumentCaptor<User> userCaptor;
+
     private UserService userService;
 
     @BeforeEach
@@ -53,21 +59,27 @@ class UserServiceTest {
 
         when(database.findByUsername(username)).thenReturn(Optional.empty());
         when(cryptoService.generateSalt()).thenReturn(salt);
-        when(database.save(any(User.class))).thenAnswer(invocation -> {
-            User u = invocation.getArgument(0);
-            return new User(1, u.getUsername(), u.getPasswordHash(), u.getSalt());
-        });
-        
         when(cryptoService.deriveMasterKey(anyString(), anyString())).thenReturn(mockKey);
         when(cryptoService.generateAESKey()).thenReturn(mockKey);
         when(cryptoService.generateRSAKeyPair()).thenReturn(mockKeyPair);
         when(cryptoService.generateBlowfishKey()).thenReturn(mockKey);
         when(cryptoService.encryptWithMasterKey(any(), any())).thenReturn("encrypted_key");
+        when(database.save(any(User.class))).thenAnswer(invocation -> {
+            User u = invocation.getArgument(0);
+            return new User(1, u.getUsername(), u.getPasswordHash(), u.getSalt());
+        });
 
         assertDoesNotThrow(() -> userService.register(username, password));
 
-        verify(database).save(any(User.class));
-        verify(database).updateKeys(any(User.class));
+        verify(database).save(userCaptor.capture());
+        User savedUser = userCaptor.getValue();
+        assertNotNull(savedUser.getEncryptedAESKey());
+        assertNotNull(savedUser.getEncryptedRSAPublicKey());
+        assertNotNull(savedUser.getEncryptedRSAPrivateKey());
+        assertNotNull(savedUser.getEncryptedBlowfishKey());
+        assertNotNull(savedUser.getEncryptedFileKey(), "File encryption key must be generated and set");
+
+        verify(database, never()).updateKeys(any(User.class));
     }
 
     @Test

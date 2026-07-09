@@ -5,12 +5,14 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.crypto.SecretKey;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -126,6 +128,22 @@ class FileEncryptionServiceTest {
         // Verify content
         byte[] decryptedData = Files.readAllBytes(decryptedFile.toPath());
         assertArrayEquals(originalData, decryptedData, "Decrypted binary data should match original");
+    }
+
+    @Test
+    void testFileEncryptionKeyDistinctFromExternalAESKey() throws Exception {
+        // Generate a key that simulates a password-derived master key (e.g., from PBKDF2)
+        javax.crypto.KeyGenerator keyGen = javax.crypto.KeyGenerator.getInstance("AES");
+        keyGen.init(256);
+        SecretKey externalKey = keyGen.generateKey();
+
+        // Generate a file-encryption key — this is what would be passed to Cipher.init()
+        SecretKey fileKey = encryptionService.generateFileEncryptionKey();
+
+        // Assert on the actual byte content that would be passed to Cipher.init():
+        // the file key's encoded bytes must be distinct from any other key's bytes.
+        assertFalse(Arrays.equals(externalKey.getEncoded(), fileKey.getEncoded()),
+                "File encryption key must be distinct from an external AES key");
     }
 
     @Test

@@ -16,6 +16,7 @@ import com.project021.demo1.model.User;
 public class UserService {
     private final Database database;
     private final CryptoService cryptoService;
+    private final FileEncryptionService fileEncryptionService;
 
     // Rate limiting: track failed login attempts per username
     private static final int MAX_FAILED_ATTEMPTS = 5;
@@ -35,6 +36,14 @@ public class UserService {
     public UserService(Database database, CryptoService cryptoService) {
         this.database = database;
         this.cryptoService = cryptoService;
+        this.fileEncryptionService = new FileEncryptionService();
+    }
+
+    // Package-private for testing — allows injecting a mock/stub FileEncryptionService
+    UserService(Database database, CryptoService cryptoService, FileEncryptionService fileEncryptionService) {
+        this.database = database;
+        this.cryptoService = cryptoService;
+        this.fileEncryptionService = fileEncryptionService;
     }
 
     public void register(String username, String password) throws Exception {
@@ -53,10 +62,8 @@ public class UserService {
         String salt = cryptoService.generateSalt();
         String passwordHash = BCrypt.hashpw(password, BCrypt.gensalt());
 
-        User newUser = new User(0, username, passwordHash, salt);
-        newUser = database.save(newUser);
-
-        // Generate keys
+        // Generate keys before any database mutation — if this step fails,
+        // no row is created and no cleanup is needed.
         SecretKey masterKey = cryptoService.deriveMasterKey(password, salt);
 
         SecretKey aesKey = cryptoService.generateAESKey();
@@ -69,12 +76,19 @@ public class UserService {
         String encryptedRSAPrivate = cryptoService.encryptWithMasterKey(rsaKeyPair.getPrivate().getEncoded(), masterKey);
         String encryptedBlowfish = cryptoService.encryptWithMasterKey(blowfishKey.getEncoded(), masterKey);
 
+        // Generate a dedicated file-encryption key and encrypt it with the master key
+        SecretKey fileKey = fileEncryptionService.generateFileEncryptionKey();
+        String encryptedFileKey = cryptoService.encryptWithMasterKey(fileKey.getEncoded(), masterKey);
+
+        User newUser = new User(0, username, passwordHash, salt);
         newUser.setEncryptedAESKey(encryptedAES);
         newUser.setEncryptedRSAPublicKey(encryptedRSAPublic);
         newUser.setEncryptedRSAPrivateKey(encryptedRSAPrivate);
         newUser.setEncryptedBlowfishKey(encryptedBlowfish);
+        newUser.setEncryptedFileKey(encryptedFileKey);
 
-        database.updateKeys(newUser);
+        // Single INSERT — atomic. No orphaned-row window.
+        database.save(newUser);
     }
 
     /**

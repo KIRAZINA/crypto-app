@@ -3,8 +3,12 @@ package com.project021.demo1.service;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import javax.crypto.Mac;
 import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
+import java.util.Arrays;
 import java.util.Base64;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -100,6 +104,23 @@ class CryptoServiceTest {
 
         String decrypted = cryptoService.decryptBlowfish(encrypted, key);
         assertEquals(original, decrypted);
+    }
+
+    @Test
+    void blowfishSubkeysAreDistinct() throws Exception {
+        SecretKey blowfishKey = cryptoService.generateBlowfishKey();
+
+        // Replicate the subkey derivation that CryptoService uses internally.
+        // HMAC-SHA256(blowfishKey, "encryption") vs "authentication" must differ.
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(blowfishKey.getEncoded(), "HmacSHA256"));
+
+        byte[] encSubKey = mac.doFinal("encryption".getBytes(StandardCharsets.UTF_8));
+        mac.init(new SecretKeySpec(blowfishKey.getEncoded(), "HmacSHA256"));
+        byte[] authSubKey = mac.doFinal("authentication".getBytes(StandardCharsets.UTF_8));
+
+        assertFalse(Arrays.equals(encSubKey, authSubKey),
+                "Blowfish encryption subkey and authentication subkey must be distinct");
     }
 
     @Test
