@@ -36,7 +36,11 @@ public class AuthController {
         try {
             User user = ServiceContainer.getUserService().login(username, password);
             if (user != null) {
-                SecretKey masterKey = ServiceContainer.getCryptoService().deriveMasterKey(password, user.getSalt());
+                int iterations = user.getIterations();
+                if (iterations <= 0) {
+                    iterations = com.project021.demo1.service.CryptoService.ITERATIONS;
+                }
+                SecretKey masterKey = ServiceContainer.getCryptoService().deriveMasterKey(password, user.getSalt(), iterations);
                 openMainWindow(user, masterKey);
                 closeCurrentWindow();
             } else {

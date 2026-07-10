@@ -86,9 +86,10 @@ class AuthControllerTest {
         mockUser.setEncryptedBlowfishKey("enc_blowfish");
         mockUser.setEncryptedRSAPublicKey("enc_rsa_public");
         mockUser.setEncryptedRSAPrivateKey("enc_rsa_private");
+        mockUser.setIterations(CryptoService.ITERATIONS);
 
         when(userService.login(username, password)).thenReturn(mockUser);
-        when(cryptoService.deriveMasterKey(password, "salt")).thenReturn(masterKey);
+        when(cryptoService.deriveMasterKey(password, "salt", CryptoService.ITERATIONS)).thenReturn(masterKey);
         when(cryptoService.decryptWithMasterKey("enc_aes", masterKey)).thenReturn(aesKey.getEncoded());
         when(cryptoService.decryptWithMasterKey("enc_blowfish", masterKey)).thenReturn(blowfishKey.getEncoded());
         when(cryptoService.decryptWithMasterKey("enc_rsa_public", masterKey)).thenReturn(rsaKeyPair.getPublic().getEncoded());

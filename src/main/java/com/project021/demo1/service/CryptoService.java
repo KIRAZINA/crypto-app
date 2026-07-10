@@ -25,7 +25,10 @@ public class CryptoService {
     private static final Logger logger = LoggerFactory.getLogger(CryptoService.class);
 
     private static final int SALT_LENGTH = 16;
-    private static final int ITERATIONS = 65536;
+    // Iteration count is now stored per-user in the database.
+    // ITERATIONS is the default for new registrations; existing users keep
+    // whatever count was used when they registered.
+    public static final int ITERATIONS = 600000;
     private static final int KEY_LENGTH = 256;
     private static final int GCM_IV_LENGTH = 12;
     private static final int GCM_TAG_LENGTH = 128;
@@ -43,9 +46,13 @@ public class CryptoService {
     }
 
     public SecretKey deriveMasterKey(String password, String saltStr) {
+        return deriveMasterKey(password, saltStr, ITERATIONS);
+    }
+
+    public SecretKey deriveMasterKey(String password, String saltStr, int iterations) {
         try {
             byte[] salt = Base64.getDecoder().decode(saltStr);
-            KeySpec spec = new PBEKeySpec(password.toCharArray(), salt, ITERATIONS, KEY_LENGTH);
+            KeySpec spec = new PBEKeySpec(password.toCharArray(), salt, iterations, KEY_LENGTH);
             SecretKeyFactory factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
             byte[] keyBytes = factory.generateSecret(spec).getEncoded();
             return new SecretKeySpec(keyBytes, "AES");

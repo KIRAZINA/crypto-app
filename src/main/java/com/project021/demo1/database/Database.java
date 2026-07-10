@@ -82,7 +82,11 @@ public class Database {
                         "aes_key TEXT," +
                         "rsa_public_key TEXT," +
                         "rsa_private_key TEXT," +
-                        "blowfish_key TEXT)");
+                        "blowfish_key TEXT," +
+                        "file_key TEXT," +
+                        "failed_attempts INTEGER DEFAULT 0," +
+                        "locked_until TEXT," +
+                        "iterations INTEGER NOT NULL DEFAULT 65536)");
                 logger.info("Created users table");
             } else {
                 ResultSet columns = meta.getColumns(null, null, "users", "salt");
@@ -97,6 +101,27 @@ public class Database {
             if (!fileKeyCol.next()) {
                 stmt.execute("ALTER TABLE users ADD COLUMN file_key TEXT");
                 logger.info("Added file_key column to users table");
+            }
+
+            // Add failed_attempts column if migrating from older schema
+            ResultSet failedAttemptsCol = meta.getColumns(null, null, "users", "failed_attempts");
+            if (!failedAttemptsCol.next()) {
+                stmt.execute("ALTER TABLE users ADD COLUMN failed_attempts INTEGER DEFAULT 0");
+                logger.info("Added failed_attempts column to users table");
+            }
+
+            // Add locked_until column if migrating from older schema
+            ResultSet lockedUntilCol = meta.getColumns(null, null, "users", "locked_until");
+            if (!lockedUntilCol.next()) {
+                stmt.execute("ALTER TABLE users ADD COLUMN locked_until TEXT");
+                logger.info("Added locked_until column to users table");
+            }
+
+            // Add iterations column if migrating from older schema (default 65536 for existing rows)
+            ResultSet iterationsCol = meta.getColumns(null, null, "users", "iterations");
+            if (!iterationsCol.next()) {
+                stmt.execute("ALTER TABLE users ADD COLUMN iterations INTEGER NOT NULL DEFAULT 65536");
+                logger.info("Added iterations column to users table");
             }
 
             // Create encrypted_files table if not exists
@@ -143,6 +168,9 @@ public class Database {
                     user.setEncryptedRSAPrivateKey(rs.getString("rsa_private_key"));
                     user.setEncryptedBlowfishKey(rs.getString("blowfish_key"));
                     user.setEncryptedFileKey(rs.getString("file_key"));
+                    user.setFailedAttempts(rs.getInt("failed_attempts"));
+                    user.setLockedUntil(rs.getString("locked_until"));
+                    user.setIterations(rs.getInt("iterations"));
                     return Optional.of(user);
                 }
             }
@@ -155,7 +183,7 @@ public class Database {
     public User save(User user) throws SQLException {
         try (Connection conn = dataSource.getConnection();
              PreparedStatement pstmt = conn.prepareStatement(
-                     "INSERT INTO users(username, password_hash, salt, aes_key, rsa_public_key, rsa_private_key, blowfish_key, file_key) VALUES(?, ?, ?, ?, ?, ?, ?, ?)", 
+                     "INSERT INTO users(username, password_hash, salt, aes_key, rsa_public_key, rsa_private_key, blowfish_key, file_key, iterations) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)", 
                      Statement.RETURN_GENERATED_KEYS)) {
 
             pstmt.setString(1, user.getUsername());
@@ -166,6 +194,7 @@ public class Database {
             pstmt.setString(6, user.getEncryptedRSAPrivateKey());
             pstmt.setString(7, user.getEncryptedBlowfishKey());
             pstmt.setString(8, user.getEncryptedFileKey());
+            pstmt.setInt(9, user.getIterations() > 0 ? user.getIterations() : 65536);
 
             int affectedRows = pstmt.executeUpdate();
             if (affectedRows == 0) {
@@ -181,6 +210,7 @@ public class Database {
                     saved.setEncryptedRSAPrivateKey(user.getEncryptedRSAPrivateKey());
                     saved.setEncryptedBlowfishKey(user.getEncryptedBlowfishKey());
                     saved.setEncryptedFileKey(user.getEncryptedFileKey());
+                    saved.setIterations(user.getIterations());
                     return saved;
                 } else {
                     throw new SQLException("Creating user failed, no ID obtained.");
@@ -202,6 +232,37 @@ public class Database {
         } catch (SQLException e) {
             logger.error("Error updating user keys", e);
             throw new RuntimeException("Error updating user keys", e);
+        }
+    }
+
+    public void updateIterations(int userId, int iterations) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(
+                     "UPDATE users SET iterations = ? WHERE id = ?")) {
+            pstmt.setInt(1, iterations);
+            pstmt.setInt(2, userId);
+            pstmt.executeUpdate();
+        } catch (SQLException e) {
+            logger.error("Error updating iterations", e);
+            throw new RuntimeException("Error updating iterations", e);
+        }
+    }
+
+    public void updateFailedAttempts(int userId, int failedAttempts, String lockedUntil) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(
+                     "UPDATE users SET failed_attempts = ?, locked_until = ? WHERE id = ?")) {
+            pstmt.setInt(1, failedAttempts);
+            if (lockedUntil != null) {
+                pstmt.setString(2, lockedUntil);
+            } else {
+                pstmt.setNull(2, java.sql.Types.VARCHAR);
+            }
+            pstmt.setInt(3, userId);
+            pstmt.executeUpdate();
+        } catch (SQLException e) {
+            logger.error("Error updating failed attempts", e);
+            throw new RuntimeException("Error updating failed attempts", e);
         }
     }
 

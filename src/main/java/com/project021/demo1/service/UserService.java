@@ -1,10 +1,9 @@
 package com.project021.demo1.service;
 
 import java.security.KeyPair;
+import java.time.Duration;
 import java.time.Instant;
-import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
 import javax.crypto.SecretKey;
 
@@ -18,20 +17,9 @@ public class UserService {
     private final CryptoService cryptoService;
     private final FileEncryptionService fileEncryptionService;
 
-    // Rate limiting: track failed login attempts per username
+    // Rate limiting: failed login attempts tracked in DB for persistence across restarts
     private static final int MAX_FAILED_ATTEMPTS = 5;
     private static final int LOCKOUT_DURATION_SECONDS = 60;
-    private final Map<String, FailedLoginAttempt> failedAttempts = new ConcurrentHashMap<>();
-
-    private static class FailedLoginAttempt {
-        int count;
-        Instant lockedUntil;
-
-        FailedLoginAttempt(int count, Instant lockedUntil) {
-            this.count = count;
-            this.lockedUntil = lockedUntil;
-        }
-    }
 
     public UserService(Database database, CryptoService cryptoService) {
         this.database = database;
@@ -86,6 +74,7 @@ public class UserService {
         newUser.setEncryptedRSAPrivateKey(encryptedRSAPrivate);
         newUser.setEncryptedBlowfishKey(encryptedBlowfish);
         newUser.setEncryptedFileKey(encryptedFileKey);
+        newUser.setIterations(CryptoService.ITERATIONS);
 
         // Single INSERT — atomic. No orphaned-row window.
         database.save(newUser);
@@ -111,44 +100,44 @@ public class UserService {
     }
 
     public User login(String username, String password) {
-        // Check if account is locked
-        FailedLoginAttempt attempt = failedAttempts.get(username);
-        if (attempt != null && attempt.count >= MAX_FAILED_ATTEMPTS) {
-            if (Instant.now().isBefore(attempt.lockedUntil)) {
-                long remainingSeconds = java.time.Duration.between(Instant.now(), attempt.lockedUntil).getSeconds();
-                throw new IllegalStateException(
-                    "Account temporarily locked. Try again in " + remainingSeconds + " seconds."
-                );
-            } else {
-                // Lockout expired, clear the attempt
-                failedAttempts.remove(username);
-            }
-        }
-
         Optional<User> userOpt = database.findByUsername(username);
         if (userOpt.isEmpty()) {
             return null;
         }
 
         User user = userOpt.get();
+
+        // Check if account is locked (DB-backed, survives restart)
+        if (user.getFailedAttempts() >= MAX_FAILED_ATTEMPTS) {
+            String lockedUntilStr = user.getLockedUntil();
+            if (lockedUntilStr != null) {
+                Instant lockedUntil = Instant.parse(lockedUntilStr);
+                if (Instant.now().isBefore(lockedUntil)) {
+                    long remainingSeconds = Duration.between(Instant.now(), lockedUntil).getSeconds();
+                    throw new IllegalStateException(
+                        "Account temporarily locked. Try again in " + remainingSeconds + " seconds."
+                    );
+                }
+            }
+            // Lockout expired, reset counter
+            database.updateFailedAttempts(user.getId(), 0, null);
+        }
+
         if (BCrypt.checkpw(password, user.getPasswordHash())) {
-            // Successful login - clear failed attempts
-            failedAttempts.remove(username);
+            // Successful login - reset failed attempts
+            if (user.getFailedAttempts() > 0) {
+                database.updateFailedAttempts(user.getId(), 0, null);
+            }
             return user;
         }
 
-        // Failed login - record attempt
-        int newCount = (attempt != null && Instant.now().isAfter(attempt.lockedUntil))
-                ? 1 : (attempt != null ? attempt.count + 1 : 1);
-        
+        // Failed login - increment and check lockout
+        int newCount = user.getFailedAttempts() + 1;
+        String lockedUntil = null;
         if (newCount >= MAX_FAILED_ATTEMPTS) {
-            failedAttempts.put(username, new FailedLoginAttempt(
-                    newCount,
-                    Instant.now().plusSeconds(LOCKOUT_DURATION_SECONDS)
-            ));
-        } else {
-            failedAttempts.put(username, new FailedLoginAttempt(newCount, Instant.MAX));
+            lockedUntil = Instant.now().plusSeconds(LOCKOUT_DURATION_SECONDS).toString();
         }
+        database.updateFailedAttempts(user.getId(), newCount, lockedUntil);
 
         return null;
     }

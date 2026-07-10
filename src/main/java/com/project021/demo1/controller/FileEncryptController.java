@@ -111,6 +111,9 @@ public class FileEncryptController {
             logger.error("Failed to decrypt file encryption key", e);
             showAlert(Alert.AlertType.ERROR, "Initialization Error",
                     "Failed to load file encryption key: " + e.getMessage());
+            // Disable encryption/decryption to prevent NPE if user clicks buttons anyway
+            encryptFileButton.setDisable(true);
+            decryptFileButton.setDisable(true);
         }
 
         logger.info("File encryption session started for user: {}", user.getUsername());
@@ -120,6 +123,10 @@ public class FileEncryptController {
             logger.error("Failed to load encryption history", e);
             showAlert(Alert.AlertType.ERROR, "Initialization Error", "Failed to load encryption history: " + e.getMessage());
         }
+    }
+
+    boolean isFileKeyAvailable() {
+        return fileKey != null;
     }
 
     @FXML
@@ -246,6 +253,11 @@ public class FileEncryptController {
 
     @FXML
     private void handleEncryptFile() {
+        if (fileKey == null) {
+            showAlert(Alert.AlertType.ERROR, "Not Initialized",
+                    "File encryption key is not available. Please log in again.");
+            return;
+        }
         if (selectedEncryptFile == null) {
             showAlert(Alert.AlertType.WARNING, "No File", "Please select a file to encrypt");
             return;
@@ -327,6 +339,11 @@ public class FileEncryptController {
 
     @FXML
     private void handleDecryptFile() {
+        if (fileKey == null) {
+            showAlert(Alert.AlertType.ERROR, "Not Initialized",
+                    "File encryption key is not available. Please log in again.");
+            return;
+        }
         if (selectedDecryptFile == null) {
             showAlert(Alert.AlertType.WARNING, "No File", "Please select a file to decrypt");
             return;

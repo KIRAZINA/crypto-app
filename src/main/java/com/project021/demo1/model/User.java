@@ -14,6 +14,10 @@ public class User {
     private String encryptedBlowfishKey;
     private String encryptedFileKey;
 
+    private int failedAttempts;
+    private String lockedUntil;
+    private int iterations;
+
     public User(int id, String username, String passwordHash, String salt) {
         validateUsername(username);
         validatePasswordHash(passwordHash);
@@ -89,6 +93,30 @@ public class User {
 
     public void setEncryptedFileKey(String encryptedFileKey) {
         this.encryptedFileKey = encryptedFileKey;
+    }
+
+    public int getFailedAttempts() {
+        return failedAttempts;
+    }
+
+    public void setFailedAttempts(int failedAttempts) {
+        this.failedAttempts = failedAttempts;
+    }
+
+    public String getLockedUntil() {
+        return lockedUntil;
+    }
+
+    public void setLockedUntil(String lockedUntil) {
+        this.lockedUntil = lockedUntil;
+    }
+
+    public int getIterations() {
+        return iterations;
+    }
+
+    public void setIterations(int iterations) {
+        this.iterations = iterations;
     }
 
     @Override

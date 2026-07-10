@@ -61,6 +61,57 @@ class UserServiceRegistrationTest {
     }
 
     @Test
+    void lockoutSurvivesRestart() throws Exception {
+        UserService service = new UserService(database, new CryptoService());
+        String username = "lockout_restart_" + System.nanoTime();
+        service.register(username, "StrongPass1");
+
+        // 5 failed attempts to trigger lockout
+        for (int i = 0; i < 5; i++) {
+            assertNull(service.login(username, "wrong"));
+        }
+
+        assertThrows(IllegalStateException.class, () -> service.login(username, "wrong"));
+
+        // Simulate restart: new UserService reading from same DB
+        UserService service2 = new UserService(database, new CryptoService());
+        assertThrows(IllegalStateException.class, () -> service2.login(username, "wrong"),
+                "Lockout must persist across UserService instances (restart simulation)");
+    }
+
+    @Test
+    void successfulLoginResetsFailedAttempts() throws Exception {
+        UserService service = new UserService(database, new CryptoService());
+        String username = "reset_test_" + System.nanoTime();
+        service.register(username, "StrongPass1");
+
+        // 3 failed attempts (under 5 threshold)
+        for (int i = 0; i < 3; i++) {
+            assertNull(service.login(username, "wrong"));
+        }
+
+        // Verify counter persisted in DB
+        Optional<User> userBefore = database.findByUsername(username);
+        assertTrue(userBefore.isPresent());
+        assertEquals(3, userBefore.get().getFailedAttempts());
+
+        // Successful login
+        assertNotNull(service.login(username, "StrongPass1"));
+
+        // Verify counter was reset to 0
+        Optional<User> userAfter = database.findByUsername(username);
+        assertTrue(userAfter.isPresent());
+        assertEquals(0, userAfter.get().getFailedAttempts());
+
+        // Next failure should be attempt 1, not 4 — so 5 more failures are needed to lock
+        for (int i = 0; i < 5; i++) {
+            assertNull(service.login(username, "wrong"));
+        }
+        assertThrows(IllegalStateException.class, () -> service.login(username, "wrong"),
+                "Expected lockout after 5 more failed attempts");
+    }
+
+    @Test
     void registerWhenSaveFails_leavesNoOrphanedRow() throws Exception {
         Database spyDb = spy(database);
         doThrow(new SQLException("Simulated save failure")).when(spyDb).save(any(User.class));
