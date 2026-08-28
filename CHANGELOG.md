@@ -78,6 +78,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Renamed "Delete Selected" to "Remove from History" in file encryption history table — clarifies that the action removes the DB record only, not the encrypted file on disk.
+
 ### Planned
 - CI/CD pipeline with GitHub Actions
 - Automatic release building

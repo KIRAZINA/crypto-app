@@ -28,7 +28,7 @@ public class CryptoService {
     // Iteration count is now stored per-user in the database.
     // ITERATIONS is the default for new registrations; existing users keep
     // whatever count was used when they registered.
-    public static final int ITERATIONS = 600000;
+    public static final int ITERATIONS = com.project021.demo1.utils.SecurityDefaults.PBKDF2_ITERATIONS;
     private static final int KEY_LENGTH = 256;
     private static final int GCM_IV_LENGTH = 12;
     private static final int GCM_TAG_LENGTH = 128;

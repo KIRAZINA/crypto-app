@@ -123,7 +123,7 @@
                     
                     <HBox spacing="15" alignment="CENTER">
                         <Button fx:id="refreshButton" text="🔄 Refresh" onAction="#handleRefreshHistory"/>
-                        <Button fx:id="deleteButton" text="🗑 Delete Selected" onAction="#handleDeleteSelected" 
+                        <Button fx:id="deleteButton" text="🗑 Remove from History" onAction="#handleDeleteSelected"
                                 styleClass="danger-button"/>
                     </HBox>
                 </VBox>

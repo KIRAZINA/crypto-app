@@ -430,15 +430,15 @@ public class FileEncryptController {
         }
 
         Alert confirmAlert = new Alert(Alert.AlertType.CONFIRMATION);
-        confirmAlert.setTitle("Confirm Delete");
-        confirmAlert.setHeaderText("Delete Encryption Record");
-        confirmAlert.setContentText("This will only delete the record, not the actual file. Continue?");
+        confirmAlert.setTitle("Remove from History");
+        confirmAlert.setHeaderText(null);
+        confirmAlert.setContentText("Remove this entry from history? The encrypted file on disk will not be deleted.");
 
         Optional<ButtonType> result = confirmAlert.showAndWait();
         if (result.isPresent() && result.get() == ButtonType.OK) {
             ServiceContainer.getDatabase().deleteEncryptedFile(selected.getId());
             loadEncryptionHistory();
-            showAlert(Alert.AlertType.INFORMATION, "Deleted", "Record deleted successfully");
+            showAlert(Alert.AlertType.INFORMATION, "Removed", "Entry removed from history");
         }
     }
 

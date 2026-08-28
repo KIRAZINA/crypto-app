@@ -18,6 +18,7 @@ import org.slf4j.LoggerFactory;
 
 import com.project021.demo1.model.EncryptedFile;
 import com.project021.demo1.model.User;
+import com.project021.demo1.utils.SecurityDefaults;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 
@@ -86,7 +87,7 @@ public class Database {
                         "file_key TEXT," +
                         "failed_attempts INTEGER DEFAULT 0," +
                         "locked_until TEXT," +
-                        "iterations INTEGER NOT NULL DEFAULT 65536)");
+                        "iterations INTEGER NOT NULL DEFAULT " + SecurityDefaults.PBKDF2_ITERATIONS + ")");
                 logger.info("Created users table");
             } else {
                 ResultSet columns = meta.getColumns(null, null, "users", "salt");
@@ -117,11 +118,27 @@ public class Database {
                 logger.info("Added locked_until column to users table");
             }
 
-            // Add iterations column if migrating from older schema (default 65536 for existing rows)
+            // Add iterations column if migrating from older schema (default = current SecurityDefaults.PBKDF2_ITERATIONS)
             ResultSet iterationsCol = meta.getColumns(null, null, "users", "iterations");
             if (!iterationsCol.next()) {
-                stmt.execute("ALTER TABLE users ADD COLUMN iterations INTEGER NOT NULL DEFAULT 65536");
+                stmt.execute("ALTER TABLE users ADD COLUMN iterations INTEGER NOT NULL DEFAULT " + SecurityDefaults.PBKDF2_ITERATIONS);
                 logger.info("Added iterations column to users table");
+            }
+
+            // Warn for existing users with below-current iteration counts.
+            // Re-wrapping requires the plaintext password, so we cannot reconcile
+            // silently — the user must change their password to re-derive at the
+            // current default.
+            try (PreparedStatement check = conn.prepareStatement(
+                    "SELECT COUNT(*) FROM users WHERE iterations < ?")) {
+                check.setInt(1, SecurityDefaults.PBKDF2_ITERATIONS);
+                try (ResultSet rs = check.executeQuery()) {
+                    if (rs.next() && rs.getInt(1) > 0) {
+                        logger.warn("{} user(s) have PBKDF2 iteration counts below the current default ({}). " +
+                                "Their keys will not be re-wrapped automatically; a password change re-derives them at the current setting.",
+                                rs.getInt(1), SecurityDefaults.PBKDF2_ITERATIONS);
+                    }
+                }
             }
 
             // Create encrypted_files table if not exists
@@ -194,7 +211,7 @@ public class Database {
             pstmt.setString(6, user.getEncryptedRSAPrivateKey());
             pstmt.setString(7, user.getEncryptedBlowfishKey());
             pstmt.setString(8, user.getEncryptedFileKey());
-            pstmt.setInt(9, user.getIterations() > 0 ? user.getIterations() : 65536);
+            pstmt.setInt(9, user.getIterations() > 0 ? user.getIterations() : SecurityDefaults.PBKDF2_ITERATIONS);
 
             int affectedRows = pstmt.executeUpdate();
             if (affectedRows == 0) {
