@@ -8,6 +8,7 @@ pub mod state;
 pub fn run() {
     if let Err(e) = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
         .setup(|app| {
             use tauri::Manager as _;
             let dir = app.path().app_data_dir()?;
