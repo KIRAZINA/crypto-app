@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.0] — 2026-12-12
+
+### 🎉 Major Release — Hardened Crypto, Hybrid Encryption & Vault Portability
+
+Six development sprints consolidated into the 1.1.0 release.
+
+#### 🔐 Cryptography & Key Management
+- Chunked **AES-256-GCM v2** file format (`.enc`): 64 KiB authenticated chunks, per-chunk nonce derivation, header/index/final-flag AAD binding, atomic temp-file output, legacy v1 decryption fallback
+- **Context-bound AAD key wrapping** for all five per-user keys (`username + purpose`), PBKDF2-HMAC-SHA256 at **600,000 iterations**, BCrypt password hashing
+- Wipeable `char[]` password handling throughout; raw key buffers and `SecretKey` instances zeroed in `finally` blocks
+- **Transactional password change** with master-key re-wrapping (fresh salt, AAD + legacy fallback unwrap, atomic credential/key update, live session handoff)
+- **5-minute session inactivity auto-lock** (`SessionTimeoutManager`) with full key clearing on logout, navigation, window close, and shutdown
+
+#### 🔑 Hybrid Asymmetric Encryption & PEM Exchange
+- PEM public key export/import (64-char wrapped X.509, ≥2048-bit RSA enforcement) and SHA-256 colon-hex fingerprints with a "My Public Key" dialog and live recipient fingerprint verification
+- `CRYP-HYBRID-V1` text envelopes: ephemeral AES-256 + RSA-OAEP-SHA256 wrapping removes the 190-byte direct-RSA limit
+- `CRYH` hybrid `.henc` files: OAEP-wrapped ephemeral key header followed by the v2 chunked stream; private-key auto-detection in the decrypt API
+
+#### 💾 Encrypted Vault Backup & Restore
+- Portable `CRYP-VAULT-V1` export/import (`.vault`): vault-password-derived AES-256-GCM encryption (600k PBKDF2, random salt/IV, header AAD) of the five raw keys + username + timestamp, atomic file writes
+- Restore re-wraps keys under a new account master key/username and persists a fresh login-ready account; wrong-password, tamper, duplicate-username, and malformed-file rejection covered by tests
+
+#### 🧱 Architecture & UI
+- Constructor-injected controllers via a composition-root factory, managed executor for all DB/file/crypto work (never on the FX thread), explicit SQLite transactions
+- Modern dark JavaFX UI: auth, text, and file encryption screens with drag-and-drop, progress reporting, encryption history, hybrid recipient flows, and vault dialogs
+
+#### ✅ Verification
+- Full suite: **189 tests, 0 failures, 0 errors** (`mvn clean test`), including an end-to-end portability test (register → encrypt `.enc` + `.henc` → export vault → restore into a fresh database → decrypt both)
+
+---
+
 ## [1.0.1] — 2026-04-06
 
 ### 🐛 Bug Fixes

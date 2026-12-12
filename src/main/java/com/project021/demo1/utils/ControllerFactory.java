@@ -11,6 +11,7 @@ import com.project021.demo1.database.Database;
 import com.project021.demo1.service.CryptoService;
 import com.project021.demo1.service.FileEncryptionService;
 import com.project021.demo1.service.UserService;
+import com.project021.demo1.service.VaultService;
 
 import javafx.util.Callback;
 
@@ -24,6 +25,7 @@ public class ControllerFactory implements Callback<Class<?>, Object> {
     private final Database database;
     private final CryptoService cryptoService;
     private final UserService userService;
+    private final VaultService vaultService;
     private final FileEncryptionService fileEncryptionService;
     private final ExecutorService databaseExecutor;
 
@@ -40,6 +42,7 @@ public class ControllerFactory implements Callback<Class<?>, Object> {
         this.fileEncryptionService = Objects.requireNonNull(fileEncryptionService,
                 "FileEncryptionService cannot be null");
         this.databaseExecutor = Objects.requireNonNull(databaseExecutor, "ExecutorService cannot be null");
+        this.vaultService = new VaultService(database, cryptoService);
     }
 
     void setViewNavigator(ViewNavigator viewNavigator) {
@@ -49,13 +52,13 @@ public class ControllerFactory implements Callback<Class<?>, Object> {
     @Override
     public Object call(Class<?> controllerClass) {
         if (controllerClass == AuthController.class) {
-            return new AuthController(userService, cryptoService, navigator());
+            return new AuthController(userService, cryptoService, navigator(), vaultService, databaseExecutor);
         }
         if (controllerClass == RegisterController.class) {
             return new RegisterController(userService, navigator());
         }
         if (controllerClass == MainController.class) {
-            return new MainController(cryptoService, navigator(), userService, databaseExecutor);
+            return new MainController(cryptoService, navigator(), userService, databaseExecutor, vaultService);
         }
         if (controllerClass == FileEncryptController.class) {
             return new FileEncryptController(database, cryptoService, fileEncryptionService,

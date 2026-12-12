@@ -25,6 +25,7 @@
         <Region HBox.hgrow="ALWAYS"/>
         <Button fx:id="fileEncryptionButton" text="📁 File Encryption" onAction="#handleFileEncryption"/>
         <Button fx:id="myPublicKeyButton" text="🔑 My Public Key" onAction="#handleMyPublicKey"/>
+        <Button fx:id="exportVaultButton" text="💾 Export Vault" onAction="#handleExportVault"/>
         <Button fx:id="changePasswordButton" text="🔒 Change Password" onAction="#handleChangePassword"/>
         <Button fx:id="logoutButton" text="Logout" onAction="#handleLogout" styleClass="danger-button"/>
     </HBox>

@@ -1,5 +1,6 @@
 package com.project021.demo1.controller;
 
+import java.io.File;
 import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.PublicKey;
@@ -25,6 +26,7 @@ import com.project021.demo1.model.User;
 import com.project021.demo1.service.CryptoService;
 import com.project021.demo1.service.UserService;
 import com.project021.demo1.service.UserService.PasswordChangeResult;
+import com.project021.demo1.service.VaultService;
 import com.project021.demo1.utils.KeyWrapContext;
 import com.project021.demo1.utils.SessionTimeoutManager;
 import com.project021.demo1.utils.ViewNavigator;
@@ -45,6 +47,7 @@ import javafx.scene.control.TextArea;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.VBox;
+import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 
@@ -57,6 +60,7 @@ public class MainController {
     @FXML private Button fileEncryptionButton;
     @FXML private Button changePasswordButton;
     @FXML private Button myPublicKeyButton;
+    @FXML private Button exportVaultButton;
     @FXML private VBox recipientKeyPane;
     @FXML private TextArea recipientPemTextArea;
     @FXML private Label recipientFingerprintLabel;
@@ -81,6 +85,7 @@ public class MainController {
     private final CryptoService cryptoService;
     private final ViewNavigator navigator;
     private final UserService userService;
+    private final VaultService vaultService;
     private final ExecutorService executorService;
     private final Duration sessionTimeout;
 
@@ -97,9 +102,23 @@ public class MainController {
     public MainController(CryptoService cryptoService, ViewNavigator navigator,
                           UserService userService, ExecutorService executorService,
                           Duration sessionTimeout) {
+        this(cryptoService, navigator, userService, executorService, null, sessionTimeout);
+    }
+
+    public MainController(CryptoService cryptoService, ViewNavigator navigator,
+                          UserService userService, ExecutorService executorService,
+                          VaultService vaultService) {
+        this(cryptoService, navigator, userService, executorService, vaultService,
+                SessionTimeoutManager.DEFAULT_TIMEOUT);
+    }
+
+    public MainController(CryptoService cryptoService, ViewNavigator navigator,
+                          UserService userService, ExecutorService executorService,
+                          VaultService vaultService, Duration sessionTimeout) {
         this.cryptoService = Objects.requireNonNull(cryptoService, "CryptoService cannot be null");
         this.navigator = Objects.requireNonNull(navigator, "ViewNavigator cannot be null");
         this.userService = userService;
+        this.vaultService = vaultService;
         this.executorService = executorService;
         this.sessionTimeout = Objects.requireNonNull(sessionTimeout, "Session timeout cannot be null");
     }
@@ -437,6 +456,159 @@ public class MainController {
         }
     }
 
+    @FXML
+    private void handleExportVault() {
+        if (currentUser == null || masterKey == null) {
+            showError("Session not initialized. Please log in again.");
+            return;
+        }
+        if (vaultService == null || executorService == null) {
+            showError("Vault export is unavailable in this session.");
+            return;
+        }
+
+        ExportVaultForm form = createExportVaultForm();
+        Optional<ButtonType> result = form.dialog().showAndWait();
+        if (result.isEmpty() || result.get() != form.submitButton()) {
+            return;
+        }
+
+        char[] accountPassword = readPassword(form.accountPassword());
+        char[] vaultPassword = readPassword(form.vaultPassword());
+        char[] confirmation = readPassword(form.confirmPassword());
+        try {
+            if (accountPassword.length == 0 || vaultPassword.length == 0) {
+                showError("Account and vault passwords cannot be empty.");
+                return;
+            }
+            if (!Arrays.equals(vaultPassword, confirmation)) {
+                showError("Vault passwords do not match.");
+                return;
+            }
+
+            FileChooser fileChooser = new FileChooser();
+            fileChooser.setTitle("Export Vault");
+            fileChooser.getExtensionFilters().add(
+                    new FileChooser.ExtensionFilter("Vault Files", "*.vault"));
+            fileChooser.setInitialFileName(currentUser.getUsername() + ".vault");
+            File destination = fileChooser.showSaveDialog(stageOf(exportVaultButton));
+            if (destination == null) {
+                return;
+            }
+
+            submitVaultExport(accountPassword.clone(), vaultPassword.clone(), destination);
+        } finally {
+            wipe(accountPassword);
+            wipe(vaultPassword);
+            wipe(confirmation);
+        }
+    }
+
+    private ExportVaultForm createExportVaultForm() {
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.setTitle("Export Vault");
+        dialog.setHeaderText("Back up your encryption keys into an encrypted .vault file.");
+
+        ButtonType submitButton = new ButtonType("Export Vault", ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(submitButton, ButtonType.CANCEL);
+
+        PasswordField accountPassword = new PasswordField();
+        accountPassword.setPromptText("Current account password");
+        PasswordField vaultPassword = new PasswordField();
+        vaultPassword.setPromptText("New vault backup password");
+        PasswordField confirmPassword = new PasswordField();
+        confirmPassword.setPromptText("Confirm vault backup password");
+
+        VBox content = new VBox(8,
+                new Label("Account Password"), accountPassword,
+                new Label("Vault Password"), vaultPassword,
+                new Label("Confirm Vault Password"), confirmPassword);
+        content.setPadding(new Insets(10));
+        content.setPrefWidth(340);
+        dialog.getDialogPane().setContent(content);
+
+        var stylesheet = getClass().getResource("/com/project021/demo1/css/styles.css");
+        if (stylesheet != null) {
+            dialog.getDialogPane().getStylesheets().add(stylesheet.toExternalForm());
+        }
+
+        Window owner = exportVaultButton != null && exportVaultButton.getScene() != null
+                ? exportVaultButton.getScene().getWindow() : null;
+        if (owner != null) {
+            dialog.initOwner(owner);
+        }
+
+        return new ExportVaultForm(dialog, submitButton, accountPassword, vaultPassword, confirmPassword);
+    }
+
+    private void submitVaultExport(char[] accountPassword, char[] vaultPassword, File destination) {
+        final int userId = currentUser.getId();
+        final long epoch = sessionEpoch;
+
+        if (exportVaultButton != null) {
+            exportVaultButton.setDisable(true);
+        }
+
+        Task<Void> task = new Task<>() {
+            @Override
+            protected Void call() throws Exception {
+                try {
+                    vaultService.exportVault(userId, accountPassword, vaultPassword, destination);
+                    return null;
+                } finally {
+                    wipe(accountPassword);
+                    wipe(vaultPassword);
+                }
+            }
+        };
+
+        task.setOnSucceeded(event -> {
+            if (exportVaultButton != null) {
+                exportVaultButton.setDisable(false);
+            }
+            if (epoch != sessionEpoch) {
+                return;
+            }
+            showSuccessAlert("Vault Exported",
+                    "Vault exported successfully to:\n" + destination.getAbsolutePath()
+                            + "\n\nKeep this file safe: anyone with the vault password can restore your account.");
+        });
+
+        task.setOnFailed(event -> {
+            if (exportVaultButton != null) {
+                exportVaultButton.setDisable(false);
+            }
+            if (epoch != sessionEpoch) {
+                return;
+            }
+            Throwable error = task.getException();
+            logger.error("Vault export failed", error);
+            showError("Vault export failed: "
+                    + (error != null && error.getMessage() != null
+                    ? error.getMessage() : "Unknown error"));
+        });
+
+        try {
+            executorService.submit(task);
+        } catch (RejectedExecutionException e) {
+            wipe(accountPassword);
+            wipe(vaultPassword);
+            if (exportVaultButton != null) {
+                exportVaultButton.setDisable(false);
+            }
+            logger.warn("Vault export task rejected; application may be shutting down", e);
+            showError("Vault export could not be started. Please try again.");
+        } catch (RuntimeException e) {
+            wipe(accountPassword);
+            wipe(vaultPassword);
+            if (exportVaultButton != null) {
+                exportVaultButton.setDisable(false);
+            }
+            logger.error("Failed to submit vault export", e);
+            showError("Vault export failed: " + e.getMessage());
+        }
+    }
+
     private void startSessionTimeout() {
         stopSessionTimeout();
         Node anchor = changePasswordButton != null ? changePasswordButton : logoutButton;
@@ -691,6 +863,14 @@ public class MainController {
         alert.showAndWait();
     }
 
+    private void showSuccessAlert(String title, String message) {
+        Alert alert = new Alert(Alert.AlertType.INFORMATION);
+        alert.setTitle(title);
+        alert.setHeaderText(null);
+        alert.setContentText(message);
+        alert.showAndWait();
+    }
+
     private void showInactivityNotice() {
         Alert alert = new Alert(Alert.AlertType.INFORMATION);
         alert.setTitle("Session Locked");
@@ -706,5 +886,10 @@ public class MainController {
     private record ChangePasswordForm(Dialog<ButtonType> dialog, ButtonType submitButton,
                                       PasswordField currentPassword, PasswordField newPassword,
                                       PasswordField confirmPassword) {
+    }
+
+    private record ExportVaultForm(Dialog<ButtonType> dialog, ButtonType submitButton,
+                                   PasswordField accountPassword, PasswordField vaultPassword,
+                                   PasswordField confirmPassword) {
     }
 }

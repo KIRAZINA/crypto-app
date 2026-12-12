@@ -105,7 +105,7 @@ public class UserService {
      * Validates password strength requirements.
      * Requirements: minimum 8 characters, at least one letter and one digit.
      */
-    private void validatePasswordStrength(char[] password) {
+    static void validatePasswordStrength(char[] password) {
         if (password.length < 8) {
             throw new IllegalArgumentException("Password must be at least 8 characters long");
         }

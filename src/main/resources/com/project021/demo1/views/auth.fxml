@@ -10,7 +10,7 @@
 
 <VBox xmlns="http://javafx.com/javafx/17" xmlns:fx="http://javafx.com/fxml/1"
       fx:controller="com.project021.demo1.controller.AuthController"
-      spacing="15" prefWidth="320" prefHeight="280" alignment="CENTER"
+      spacing="15" prefWidth="320" prefHeight="320" alignment="CENTER"
       styleClass="root"
       stylesheets="@../css/styles.css">
 
@@ -27,5 +27,7 @@
     <Button fx:id="loginButton" text="Login" onAction="#handleLogin" maxWidth="Infinity"/>
 
     <Button fx:id="registerButton" text="Register" onAction="#openRegisterWindow" maxWidth="Infinity"/>
+
+    <Button fx:id="restoreVaultButton" text="Restore from Vault" onAction="#handleRestoreVault" maxWidth="Infinity"/>
 
 </VBox>

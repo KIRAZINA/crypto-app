@@ -76,7 +76,41 @@ class AuthControllerTest {
 
     @AfterEach
     void tearDown() throws Exception {
+        dismissOpenAlerts();
         closeable.close();
+    }
+
+    private void dismissOpenAlerts() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> state =
+                new java.util.concurrent.atomic.AtomicReference<>("pending");
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+        while (System.nanoTime() < deadline) {
+            Boolean settled = WaitForAsyncUtils.waitForAsyncFx(2000, () -> {
+                if (javafx.stage.Window.getWindows().size() <= 1) {
+                    state.set("done");
+                    return true;
+                }
+                for (javafx.stage.Window window : new java.util.ArrayList<>(javafx.stage.Window.getWindows())) {
+                    if (window instanceof Stage dialogStage && dialogStage.getScene() != null
+                            && dialogStage.getScene().getRoot() != null) {
+                        for (javafx.scene.Node node : dialogStage.getScene().getRoot().lookupAll(".button")) {
+                            if (node instanceof Button button && "OK".equals(button.getText())) {
+                                button.fire();
+                                state.set("fired");
+                                return true;
+                            }
+                        }
+                    }
+                }
+                state.set("pending");
+                return false;
+            });
+            if (Boolean.TRUE.equals(settled) && !"pending".equals(state.get())) {
+                WaitForAsyncUtils.waitForFxEvents();
+                return;
+            }
+            Thread.sleep(50);
+        }
     }
 
     @Test

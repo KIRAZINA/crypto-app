@@ -8,11 +8,13 @@ import com.project021.demo1.database.Database;
 import com.project021.demo1.service.CryptoService;
 import com.project021.demo1.service.FileEncryptionService;
 import com.project021.demo1.service.UserService;
+import com.project021.demo1.service.VaultService;
 
 public class ServiceContainer {
     private static Database database;
     private static CryptoService cryptoService;
     private static UserService userService;
+    private static VaultService vaultService;
     private static FileEncryptionService fileEncryptionService;
     private static ExecutorService databaseExecutor;
     private static final AtomicInteger WORKER_COUNTER = new AtomicInteger();
@@ -23,6 +25,7 @@ public class ServiceContainer {
             cryptoService = new CryptoService();
             fileEncryptionService = new FileEncryptionService();
             userService = new UserService(database, cryptoService);
+            vaultService = new VaultService(database, cryptoService);
         }
         if (databaseExecutor == null) {
             databaseExecutor = createExecutor();
@@ -40,6 +43,7 @@ public class ServiceContainer {
         cryptoService = crypto;
         userService = user;
         fileEncryptionService = fileEnc;
+        vaultService = db != null && crypto != null ? new VaultService(db, crypto) : null;
         if (databaseExecutor == null) {
             databaseExecutor = createExecutor();
         }
@@ -52,6 +56,7 @@ public class ServiceContainer {
         cryptoService = crypto;
         userService = user;
         fileEncryptionService = fileEnc;
+        vaultService = db != null && crypto != null ? new VaultService(db, crypto) : null;
         databaseExecutor = executor;
     }
 
@@ -60,6 +65,7 @@ public class ServiceContainer {
         database = null;
         cryptoService = null;
         userService = null;
+        vaultService = null;
         fileEncryptionService = null;
     }
 
@@ -80,6 +86,10 @@ public class ServiceContainer {
 
     public static UserService getUserService() {
         return userService;
+    }
+
+    public static VaultService getVaultService() {
+        return vaultService;
     }
 
     public static FileEncryptionService getFileEncryptionService() {
