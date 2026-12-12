@@ -6,6 +6,9 @@ echo   Crypto App - Portable JAR Distribution Builder
 echo =============================================
 echo.
 
+REM Keep in sync with <version> in pom.xml
+set "APP_VERSION=1.0.1"
+
 REM Clean and build
 echo [1/3] Building project...
 call mvn clean package -Pdist-jar -DskipTests
@@ -17,7 +20,7 @@ if errorlevel 1 (
 echo.
 
 REM Check if the JAR was created
-set "JAR=target\CryptoApp-1.0.1.jar"
+set "JAR=target\CryptoApp-%APP_VERSION%.jar"
 if not exist "%JAR%" (
     echo ERROR: JAR not found at %JAR%
     pause
@@ -28,7 +31,7 @@ echo [2/3] JAR created: %JAR%
 echo.
 
 REM Create distribution folder
-set "DIST_DIR=target\CryptoApp-1.0.1-Portable"
+set "DIST_DIR=target\CryptoApp-%APP_VERSION%-Portable"
 echo [3/3] Creating distribution package...
 
 rmdir /s /q "%DIST_DIR%" 2>nul
@@ -42,7 +45,7 @@ REM Create run script
 (
 echo @echo off
 echo echo Starting Crypto App...
-echo java -jar CryptoApp-1.0.1.jar
+echo java -jar CryptoApp-%APP_VERSION%.jar
 echo if errorlevel 1 ^(
 echo     echo.
 echo     echo ERROR: Failed to start the application.
@@ -57,7 +60,7 @@ REM Create run script with more memory
 (
 echo @echo off
 echo echo Starting Crypto App ^(512MB RAM^)...
-echo java -Xmx512m -jar CryptoApp-1.0.0.jar
+echo java -Xmx512m -jar CryptoApp-%APP_VERSION%.jar
 echo if errorlevel 1 ^(
 echo     echo.
 echo     echo ERROR: Failed to start the application.
@@ -88,12 +91,12 @@ dir /b "%DIST_DIR%" 2>nul
 echo.
 echo To create ZIP:
 echo   cd target
-echo   "C:\Program Files\7-Zip\7z.exe" a -tzip CryptoApp-1.0.0-Portable.zip CryptoApp-1.0.0-Portable\
+echo   "C:\Program Files\7-Zip\7z.exe" a -tzip CryptoApp-%APP_VERSION%-Portable.zip CryptoApp-%APP_VERSION%-Portable\
 echo.
 echo Or simply right-click the folder and send to Compressed ^(zipped^) folder.
 echo.
 echo Users can run the app by:
 echo   1. Double-clicking run.bat
-echo   2. Or running: java -jar CryptoApp-1.0.0.jar
+echo   2. Or running: java -jar CryptoApp-%APP_VERSION%.jar
 echo.
 pause

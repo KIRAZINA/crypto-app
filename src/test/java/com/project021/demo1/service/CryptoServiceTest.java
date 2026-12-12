@@ -6,12 +6,19 @@ import org.junit.jupiter.api.Test;
 import javax.crypto.Mac;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
+import javax.security.auth.DestroyFailedException;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
+import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.util.Arrays;
 import java.util.Base64;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class CryptoServiceTest {
 
@@ -138,5 +145,62 @@ class CryptoServiceTest {
 
         String decrypted = cryptoService.decryptRSA(encrypted, keyPair.getPrivate());
         assertEquals(original, decrypted);
+    }
+
+    @Test
+    void clearKeyHandlesSecretKeySpecWithoutThrowing() {
+        // On JDK 17+ SecretKeySpec relies on Destroyable's default destroy()
+        // (which throws DestroyFailedException), so clearKey must fall back to
+        // best-effort reflective clearing and never propagate the failure.
+        SecretKeySpec key = new SecretKeySpec(new byte[32], "AES");
+
+        assertDoesNotThrow(() -> cryptoService.clearKey(key));
+    }
+
+    @Test
+    void clearKeyDestroysDestroyableSecretKey() throws Exception {
+        SecretKey key = mock(SecretKey.class);
+        when(key.isDestroyed()).thenReturn(false, true);
+
+        cryptoService.clearKey(key);
+
+        verify(key).destroy();
+    }
+
+    @Test
+    void clearKeyIgnoresNull() {
+        assertDoesNotThrow(() -> cryptoService.clearKey(null));
+    }
+
+    @Test
+    void clearKeyPairDestroysPrivateKeyButNotPublicKey() throws Exception {
+        PublicKey publicKey = mock(PublicKey.class);
+        PrivateKey privateKey = mock(PrivateKey.class);
+        when(privateKey.isDestroyed()).thenReturn(false, true);
+
+        cryptoService.clearKeyPair(new KeyPair(publicKey, privateKey));
+
+        verify(privateKey).destroy();
+    }
+
+    @Test
+    void clearKeyPairHandlesDestroyFailureGracefully() throws Exception {
+        PrivateKey privateKey = mock(PrivateKey.class);
+        when(privateKey.isDestroyed()).thenReturn(false);
+        doThrow(new DestroyFailedException("not destroyable")).when(privateKey).destroy();
+
+        assertDoesNotThrow(() -> cryptoService.clearKeyPair(new KeyPair(mock(PublicKey.class), privateKey)));
+    }
+
+    @Test
+    void clearKeyPairHandlesJdkRsaPrivateKeyWithoutThrowing() throws Exception {
+        KeyPair keyPair = cryptoService.generateRSAKeyPair();
+
+        assertDoesNotThrow(() -> cryptoService.clearKeyPair(keyPair));
+    }
+
+    @Test
+    void clearKeyPairIgnoresNull() {
+        assertDoesNotThrow(() -> cryptoService.clearKeyPair(null));
     }
 }

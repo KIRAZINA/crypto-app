@@ -27,33 +27,33 @@ jobs:
 
       - name: Create portable distribution
         run: |
-          mkdir target\CryptoApp-1.0.0-Portable
-          mkdir target\CryptoApp-1.0.0-Portable\lib
-          copy target\CryptoApp-1.0.0.jar target\CryptoApp-1.0.0-Portable\
-          copy README.md target\CryptoApp-1.0.0-Portable\
+          mkdir target\CryptoApp-1.0.1-Portable
+          mkdir target\CryptoApp-1.0.1-Portable\lib
+          copy target\CryptoApp-1.0.1.jar target\CryptoApp-1.0.1-Portable\
+          copy README.md target\CryptoApp-1.0.1-Portable\
 
       - name: Create run script
         run: |
-          echo @echo off > target\CryptoApp-1.0.0-Portable\run.bat
-          echo echo Starting Crypto App... >> target\CryptoApp-1.0.0-Portable\run.bat
-          echo java -jar CryptoApp-1.0.0.jar >> target\CryptoApp-1.0.0-Portable\run.bat
+          echo @echo off > target\CryptoApp-1.0.1-Portable\run.bat
+          echo echo Starting Crypto App... >> target\CryptoApp-1.0.1-Portable\run.bat
+          echo java -jar CryptoApp-1.0.1.jar >> target\CryptoApp-1.0.1-Portable\run.bat
 
       - name: Create ZIP archive
         run: |
           cd target
-          Compress-Archive -Path CryptoApp-1.0.0-Portable -DestinationPath CryptoApp-1.0.0-Portable.zip
+          Compress-Archive -Path CryptoApp-1.0.1-Portable -DestinationPath CryptoApp-1.0.1-Portable.zip
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: portable-jar
-          path: target/CryptoApp-1.0.0-Portable.zip
+          path: target/CryptoApp-1.0.1-Portable.zip
 
       - name: Upload to Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v1
         with:
-          files: target/CryptoApp-1.0.0-Portable.zip
+          files: target/CryptoApp-1.0.1-Portable.zip
           body_path: CHANGELOG.md
           draft: false
           prerelease: false

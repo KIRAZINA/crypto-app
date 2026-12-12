@@ -24,11 +24,15 @@ import com.zaxxer.hikari.HikariDataSource;
 
 public class Database {
     private static final Logger logger = LoggerFactory.getLogger(Database.class);
+    private static final int SUPPORTED_SCHEMA_VERSION = 1;
+
     private final HikariDataSource dataSource;
+    private final int schemaVersion;
 
     public Database() {
         try {
             Properties prop = loadDatabaseProperties();
+            this.schemaVersion = parseSchemaVersion(prop);
 
             HikariConfig config = new HikariConfig();
             config.setJdbcUrl(prop.getProperty("db.url", "jdbc:sqlite:crypto.db"));
@@ -38,9 +42,29 @@ public class Database {
 
             this.dataSource = new HikariDataSource(config);
             initializeDatabase();
+            logger.info("Database ready (configured schema version: {})", schemaVersion);
         } catch (Exception e) {
             logger.error("Database initialization failed", e);
             throw new RuntimeException("Database initialization error", e);
+        }
+    }
+
+    private static int parseSchemaVersion(Properties prop) {
+        String raw = prop.getProperty("db.schema.version", "1");
+        try {
+            int version = Integer.parseInt(raw.trim());
+            if (version < 1) {
+                logger.warn("Invalid db.schema.version '{}': must be >= 1. Using 1.", raw);
+                return 1;
+            }
+            if (version > SUPPORTED_SCHEMA_VERSION) {
+                logger.warn("Configured db.schema.version {} is newer than the supported version {}. " +
+                        "Proceeding without migrations.", version, SUPPORTED_SCHEMA_VERSION);
+            }
+            return version;
+        } catch (NumberFormatException e) {
+            logger.warn("Invalid db.schema.version '{}': expecting an integer. Using 1.", raw);
+            return 1;
         }
     }
 
@@ -155,6 +179,12 @@ public class Database {
                         "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE)");
                 logger.info("Created encrypted_files table");
             }
+
+            // Keep history pagination queries efficient. IF NOT EXISTS makes the
+            // statement safe to run on every startup.
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_encrypted_files_user_created " +
+                    "ON encrypted_files(user_id, created_at DESC)");
+            logger.info("Ensured encrypted_files(user_id, created_at) index");
         } catch (SQLException e) {
             logger.error("Schema initialization failed", e);
             throw new RuntimeException("Table creation error: " + e.getMessage(), e);
@@ -164,6 +194,54 @@ public class Database {
     public void close() {
         if (dataSource != null && !dataSource.isClosed()) {
             dataSource.close();
+        }
+    }
+
+    /**
+     * Executes {@code callback} inside a single explicit transaction.
+     *
+     * <p>Auto-commit is disabled before invoking the callback, committed when it
+     * returns normally, rolled back when it throws, and the original auto-commit
+     * flag is always restored before the connection returns to the pool.</p>
+     *
+     * @param callback transactional work
+     * @param <T>      result type
+     * @return the callback's result
+     * @throws RuntimeException if the transaction cannot be started, committed,
+     *                          rolled back, or the callback throws
+     */
+    public <T> T executeInTransaction(SqlTransactionCallback<T> callback) {
+        if (callback == null) {
+            throw new IllegalArgumentException("Transaction callback cannot be null");
+        }
+
+        try (Connection conn = dataSource.getConnection()) {
+            boolean originalAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                T result = callback.execute(conn);
+                conn.commit();
+                return result;
+            } catch (Exception e) {
+                try {
+                    conn.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                    logger.warn("Transaction rollback failed", rollbackError);
+                }
+                if (e instanceof RuntimeException runtimeException) {
+                    throw runtimeException;
+                }
+                throw new RuntimeException("Database transaction failed", e);
+            } finally {
+                try {
+                    conn.setAutoCommit(originalAutoCommit);
+                } catch (SQLException restoreError) {
+                    logger.warn("Failed to restore auto-commit state", restoreError);
+                }
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Database transaction failed", e);
         }
     }
 
@@ -318,18 +396,41 @@ public class Database {
     }
 
     /**
-     * Gets all encrypted files for a user.
+     * Gets all encrypted files for a user. Convenience delegate retained for
+     * callers that do not paginate.
      */
     public List<EncryptedFile> getEncryptedFilesByUserId(int userId) {
+        return getEncryptedFilesByUserId(userId, Integer.MAX_VALUE, 0);
+    }
+
+    /**
+     * Gets one page of encrypted files for a user, newest first.
+     *
+     * @param userId owner id
+     * @param limit  maximum rows to return (must be positive)
+     * @param offset zero-based row offset (must not be negative)
+     * @return page rows, or an empty list if none match
+     */
+    public List<EncryptedFile> getEncryptedFilesByUserId(int userId, int limit, int offset) {
+        if (limit <= 0) {
+            throw new IllegalArgumentException("limit must be positive");
+        }
+        if (offset < 0) {
+            throw new IllegalArgumentException("offset must not be negative");
+        }
+
         List<EncryptedFile> files = new ArrayList<>();
         try (Connection conn = dataSource.getConnection();
              PreparedStatement pstmt = conn.prepareStatement(
-                     "SELECT * FROM encrypted_files WHERE user_id = ? ORDER BY created_at DESC")) {
+                     "SELECT * FROM encrypted_files WHERE user_id = ? " +
+                             "ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?")) {
 
             pstmt.setInt(1, userId);
+            pstmt.setInt(2, limit);
+            pstmt.setInt(3, offset);
             try (ResultSet rs = pstmt.executeQuery()) {
                 while (rs.next()) {
-                    EncryptedFile file = new EncryptedFile(
+                    files.add(new EncryptedFile(
                             rs.getInt("id"),
                             rs.getInt("user_id"),
                             rs.getString("original_name"),
@@ -337,25 +438,47 @@ public class Database {
                             rs.getString("algorithm"),
                             rs.getLong("file_size"),
                             LocalDateTime.parse(rs.getString("created_at"))
-                    );
-                    files.add(file);
+                    ));
                 }
             }
         } catch (SQLException e) {
-            logger.error("Error getting encrypted files", e);
+            logger.error("Error getting encrypted files page", e);
         }
         return files;
     }
 
     /**
-     * Deletes an encrypted file record from the database.
+     * Counts all encrypted file records owned by a user.
      */
-    public void deleteEncryptedFile(int fileId) {
+    public int countEncryptedFilesByUserId(int userId) {
         try (Connection conn = dataSource.getConnection();
              PreparedStatement pstmt = conn.prepareStatement(
-                     "DELETE FROM encrypted_files WHERE id = ?")) {
+                     "SELECT COUNT(*) FROM encrypted_files WHERE user_id = ?")) {
+            pstmt.setInt(1, userId);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        } catch (SQLException e) {
+            logger.error("Error counting encrypted files", e);
+            return 0;
+        }
+    }
+
+    /**
+     * Deletes an encrypted file record only when it belongs to {@code userId}.
+     *
+     * <p>The ownership predicate is part of the SQL statement so a stale or
+     * forged UI selection cannot delete another user's row.</p>
+     *
+     * @return {@code true} when a row was deleted
+     */
+    public boolean deleteEncryptedFile(int fileId, int userId) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(
+                     "DELETE FROM encrypted_files WHERE id = ? AND user_id = ?")) {
             pstmt.setInt(1, fileId);
-            pstmt.executeUpdate();
+            pstmt.setInt(2, userId);
+            return pstmt.executeUpdate() > 0;
         } catch (SQLException e) {
             logger.error("Error deleting encrypted file", e);
             throw new RuntimeException("Error deleting encrypted file", e);

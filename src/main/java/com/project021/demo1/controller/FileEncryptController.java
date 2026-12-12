@@ -6,24 +6,24 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 
 import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.project021.demo1.database.Database;
 import com.project021.demo1.model.EncryptedFile;
 import com.project021.demo1.model.User;
 import com.project021.demo1.service.CryptoService;
 import com.project021.demo1.service.FileEncryptionService;
-import com.project021.demo1.utils.ServiceContainer;
+import com.project021.demo1.utils.ViewNavigator;
 
-import javafx.application.Platform;
 import javafx.concurrent.Task;
 import javafx.fxml.FXML;
-import javafx.fxml.FXMLLoader;
-import javafx.scene.Parent;
-import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
@@ -41,10 +41,13 @@ import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
+import javafx.stage.Window;
 
 public class FileEncryptController {
 
     private static final Logger logger = LoggerFactory.getLogger(FileEncryptController.class);
+
+    static final int PAGE_SIZE = 20;
 
     // Encrypt Tab
     @FXML private VBox encryptDropZone;
@@ -75,6 +78,10 @@ public class FileEncryptController {
     @FXML private TableColumn<EncryptedFile, Void> actionsColumn;
     @FXML private Button refreshButton;
     @FXML private Button deleteButton;
+    @FXML private Button previousPageButton;
+    @FXML private Button nextPageButton;
+    @FXML private Label pageLabel;
+    @FXML private Label historyStatusLabel;
 
     // Navigation
     @FXML private Button backButton;
@@ -86,24 +93,40 @@ public class FileEncryptController {
     private File selectedEncryptFile;
     private File selectedDecryptFile;
 
+    private int currentPage;
+    private int totalPages = 1;
+    private int latestHistoryRequest;
+
+    private final Database database;
     private final FileEncryptionService fileEncryptionService;
     private final CryptoService cryptoService;
+    private final ViewNavigator navigator;
+    private final ExecutorService executorService;
 
-    public FileEncryptController() {
-        this.fileEncryptionService = ServiceContainer.getFileEncryptionService();
-        this.cryptoService = ServiceContainer.getCryptoService();
+    public FileEncryptController(Database database,
+                                 CryptoService cryptoService,
+                                 FileEncryptionService fileEncryptionService,
+                                 ViewNavigator navigator,
+                                 ExecutorService executorService) {
+        this.database = Objects.requireNonNull(database, "Database cannot be null");
+        this.cryptoService = Objects.requireNonNull(cryptoService, "CryptoService cannot be null");
+        this.fileEncryptionService = Objects.requireNonNull(fileEncryptionService,
+                "FileEncryptionService cannot be null");
+        this.navigator = Objects.requireNonNull(navigator, "ViewNavigator cannot be null");
+        this.executorService = Objects.requireNonNull(executorService, "ExecutorService cannot be null");
     }
 
     public void initSession(User user, SecretKey masterKey) {
         this.currentUser = Objects.requireNonNull(user, "User cannot be null");
         this.masterKey = Objects.requireNonNull(masterKey, "Master key cannot be null");
+        this.currentPage = 0;
 
         // Decrypt the dedicated file-encryption key from the user's record
         try {
             String encFileKey = user.getEncryptedFileKey();
             if (encFileKey != null && !encFileKey.isEmpty()) {
                 byte[] fileKeyBytes = cryptoService.decryptWithMasterKey(encFileKey, masterKey);
-                this.fileKey = new javax.crypto.spec.SecretKeySpec(fileKeyBytes, "AES");
+                this.fileKey = new SecretKeySpec(fileKeyBytes, "AES");
             } else {
                 throw new IllegalStateException("File encryption key not found for user");
             }
@@ -112,21 +135,52 @@ public class FileEncryptController {
             showAlert(Alert.AlertType.ERROR, "Initialization Error",
                     "Failed to load file encryption key: " + e.getMessage());
             // Disable encryption/decryption to prevent NPE if user clicks buttons anyway
-            encryptFileButton.setDisable(true);
-            decryptFileButton.setDisable(true);
+            if (encryptFileButton != null) {
+                encryptFileButton.setDisable(true);
+            }
+            if (decryptFileButton != null) {
+                decryptFileButton.setDisable(true);
+            }
         }
 
         logger.info("File encryption session started for user: {}", user.getUsername());
-        try {
-            loadEncryptionHistory();
-        } catch (Exception e) {
-            logger.error("Failed to load encryption history", e);
-            showAlert(Alert.AlertType.ERROR, "Initialization Error", "Failed to load encryption history: " + e.getMessage());
-        }
+        loadEncryptionHistory();
     }
 
     boolean isFileKeyAvailable() {
         return fileKey != null;
+    }
+
+    boolean isMasterKeyAvailable() {
+        return masterKey != null;
+    }
+
+    int getCurrentPage() {
+        return currentPage;
+    }
+
+    int getTotalPages() {
+        return totalPages;
+    }
+
+    /**
+     * Clears all key material held by this screen. Called when navigating back
+     * to the main view and when the window is closed, so the file session keys
+     * do not outlive the screen that uses them.
+     */
+    public void clearSession() {
+        try {
+            if (cryptoService != null) {
+                cryptoService.clearKey(this.masterKey);
+                cryptoService.clearKey(this.fileKey);
+            }
+        } finally {
+            this.masterKey = null;
+            this.fileKey = null;
+            this.currentUser = null;
+            this.selectedEncryptFile = null;
+            this.selectedDecryptFile = null;
+        }
     }
 
     @FXML
@@ -134,9 +188,36 @@ public class FileEncryptController {
         setupDropZone(encryptDropZone, this::handleEncryptFileDrop);
         setupDropZone(decryptDropZone, this::handleDecryptFileDrop);
         setupTableColumns();
+        installCloseHandler();
+        updatePaginationControls();
+    }
+
+    private void installCloseHandler() {
+        if (backButton == null) {
+            return;
+        }
+        if (backButton.getScene() != null && backButton.getScene().getWindow() != null) {
+            registerCloseHandler(backButton.getScene().getWindow());
+        } else {
+            backButton.sceneProperty().addListener((obs, oldScene, newScene) -> {
+                if (newScene != null) {
+                    newScene.windowProperty().addListener((windowObs, oldWindow, newWindow) ->
+                            registerCloseHandler(newWindow));
+                }
+            });
+        }
+    }
+
+    private void registerCloseHandler(Window window) {
+        if (window instanceof Stage stage) {
+            stage.setOnCloseRequest(event -> clearSession());
+        }
     }
 
     private void setupDropZone(VBox dropZone, java.util.function.Consumer<File> onFileDrop) {
+        if (dropZone == null) {
+            return;
+        }
         dropZone.setOnDragOver(event -> {
             if (event.getDragboard().hasFiles()) {
                 event.acceptTransferModes(TransferMode.COPY);
@@ -163,6 +244,10 @@ public class FileEncryptController {
     }
 
     private void setupTableColumns() {
+        if (fileNameColumn == null || algorithmColumn == null || fileSizeColumn == null
+                || dateColumn == null || actionsColumn == null) {
+            return;
+        }
         fileNameColumn.setCellValueFactory(new PropertyValueFactory<>("originalFileName"));
         algorithmColumn.setCellValueFactory(new PropertyValueFactory<>("algorithm"));
         fileSizeColumn.setCellValueFactory(cellData -> {
@@ -269,23 +354,32 @@ public class FileEncryptController {
 
         if (destDir == null) return;
 
-        String outputFileName = selectedEncryptFile.getName() + ".enc";
-        File outputFile = new File(destDir, outputFileName);
+        final File inputFile = selectedEncryptFile;
+        final SecretKey key = fileKey;
+        final int userId = currentUser.getId();
+        final String outputFileName = inputFile.getName() + ".enc";
+        final File outputFile = new File(destDir, outputFileName);
 
         encryptProgressBar.setVisible(true);
         encryptProgressLabel.setVisible(true);
         encryptFileButton.setDisable(true);
         backButton.setDisable(true);
 
-        Task<Void> encryptTask = new Task<>() {
+        Task<EncryptedFile> encryptTask = new Task<>() {
             @Override
-            protected Void call() throws Exception {
-                fileEncryptionService.encryptFile(selectedEncryptFile, outputFile, fileKey,
+            protected EncryptedFile call() throws Exception {
+                fileEncryptionService.encryptFile(inputFile, outputFile, key,
                     progress -> {
                         updateProgress(progress, 1.0);
                         updateMessage(String.format("Encrypting: %.0f%%", progress * 100));
                     });
-                return null;
+                EncryptedFile record = new EncryptedFile(
+                        userId,
+                        inputFile.getName(),
+                        outputFile.getAbsolutePath(),
+                        "AES-256-GCM",
+                        outputFile.length());
+                return database.saveEncryptedFile(record);
             }
         };
 
@@ -294,29 +388,12 @@ public class FileEncryptController {
 
         encryptTask.setOnSucceeded(e -> {
             try {
-                EncryptedFile encFile = new EncryptedFile(
-                        currentUser.getId(),
-                        selectedEncryptFile.getName(),
-                        outputFile.getAbsolutePath(),
-                        "AES-256-GCM",
-                        outputFile.length()
-                );
-                ServiceContainer.getDatabase().saveEncryptedFile(encFile);
-
                 encryptStatusLabel.setText("✅ File encrypted successfully: " + outputFile.getAbsolutePath());
                 showAlert(Alert.AlertType.INFORMATION, "Success",
                         "File encrypted successfully!\nSaved to: " + outputFile.getAbsolutePath());
                 loadEncryptionHistory();
-            } catch (Exception ex) {
-                logger.error("Error saving encrypted file record", ex);
-                encryptStatusLabel.setText("❌ Error saving record: " + ex.getMessage());
             } finally {
-                encryptProgressBar.progressProperty().unbind();
-                encryptProgressLabel.textProperty().unbind();
-                encryptProgressBar.setVisible(false);
-                encryptProgressLabel.setVisible(false);
-                encryptFileButton.setDisable(false);
-                backButton.setDisable(false);
+                unbindEncryptProgress();
             }
         });
 
@@ -326,15 +403,19 @@ public class FileEncryptController {
             encryptStatusLabel.setText("❌ Error: " + (ex.getMessage() != null ? ex.getMessage() : "Unknown error"));
             showAlert(Alert.AlertType.ERROR, "Encryption Error",
                     "Failed to encrypt file: " + (ex.getMessage() != null ? ex.getMessage() : "Unknown error"));
-            encryptProgressBar.progressProperty().unbind();
-            encryptProgressLabel.textProperty().unbind();
-            encryptProgressBar.setVisible(false);
-            encryptProgressLabel.setVisible(false);
-            encryptFileButton.setDisable(false);
-            backButton.setDisable(false);
+            unbindEncryptProgress();
         });
 
-        new Thread(encryptTask, "file-encrypt-worker").start();
+        submit(encryptTask);
+    }
+
+    private void unbindEncryptProgress() {
+        encryptProgressBar.progressProperty().unbind();
+        encryptProgressLabel.textProperty().unbind();
+        encryptProgressBar.setVisible(false);
+        encryptProgressLabel.setVisible(false);
+        encryptFileButton.setDisable(false);
+        backButton.setDisable(false);
     }
 
     @FXML
@@ -360,7 +441,10 @@ public class FileEncryptController {
         if (originalName.endsWith(".enc")) {
             originalName = originalName.substring(0, originalName.length() - 4);
         }
-        File outputFile = new File(destDir, originalName);
+
+        final File inputFile = selectedDecryptFile;
+        final SecretKey key = fileKey;
+        final File outputFile = new File(destDir, originalName);
 
         decryptProgressBar.setVisible(true);
         decryptProgressLabel.setVisible(true);
@@ -370,7 +454,7 @@ public class FileEncryptController {
         Task<Void> decryptTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
-                fileEncryptionService.decryptFile(selectedDecryptFile, outputFile, fileKey,
+                fileEncryptionService.decryptFile(inputFile, outputFile, key,
                     progress -> {
                         updateProgress(progress, 1.0);
                         updateMessage(String.format("Decrypting: %.0f%%", progress * 100));
@@ -386,12 +470,7 @@ public class FileEncryptController {
             decryptStatusLabel.setText("✅ File decrypted successfully: " + outputFile.getAbsolutePath());
             showAlert(Alert.AlertType.INFORMATION, "Success",
                     "File decrypted successfully!\nSaved to: " + outputFile.getAbsolutePath());
-            decryptProgressBar.progressProperty().unbind();
-            decryptProgressLabel.textProperty().unbind();
-            decryptProgressBar.setVisible(false);
-            decryptProgressLabel.setVisible(false);
-            decryptFileButton.setDisable(false);
-            backButton.setDisable(false);
+            unbindDecryptProgress();
         });
 
         decryptTask.setOnFailed(e -> {
@@ -400,25 +479,122 @@ public class FileEncryptController {
             decryptStatusLabel.setText("❌ Error: " + (ex.getMessage() != null ? ex.getMessage() : "Unknown error"));
             showAlert(Alert.AlertType.ERROR, "Decryption Error",
                     "Failed to decrypt file: " + (ex.getMessage() != null ? ex.getMessage() : "Unknown error"));
-            decryptProgressBar.progressProperty().unbind();
-            decryptProgressLabel.textProperty().unbind();
-            decryptProgressBar.setVisible(false);
-            decryptProgressLabel.setVisible(false);
-            decryptFileButton.setDisable(false);
-            backButton.setDisable(false);
+            unbindDecryptProgress();
         });
 
-        new Thread(decryptTask, "file-decrypt-worker").start();
+        submit(decryptTask);
     }
 
+    private void unbindDecryptProgress() {
+        decryptProgressBar.progressProperty().unbind();
+        decryptProgressLabel.textProperty().unbind();
+        decryptProgressBar.setVisible(false);
+        decryptProgressLabel.setVisible(false);
+        decryptFileButton.setDisable(false);
+        backButton.setDisable(false);
+    }
+
+    /**
+     * Loads the current history page on the managed database executor. The
+     * {@link Task}'s success/failure handlers run on the FX thread, so all
+     * {@code TableView}/{@code Label} mutations remain FX-confined.
+     */
     private void loadEncryptionHistory() {
-        List<EncryptedFile> files = ServiceContainer.getDatabase().getEncryptedFilesByUserId(currentUser.getId());
-        Platform.runLater(() -> historyTable.getItems().setAll(files));
+        if (currentUser == null || database == null) {
+            return;
+        }
+
+        final int userId = currentUser.getId();
+        final int requestedPage = currentPage;
+        final int requestId = ++latestHistoryRequest;
+
+        Task<HistoryPage> historyTask = new Task<>() {
+            @Override
+            protected HistoryPage call() {
+                int totalCount = database.countEncryptedFilesByUserId(userId);
+                List<EncryptedFile> files = database.getEncryptedFilesByUserId(
+                        userId, PAGE_SIZE, requestedPage * PAGE_SIZE);
+                return new HistoryPage(files, totalCount);
+            }
+        };
+
+        historyTask.setOnSucceeded(e -> applyHistoryPage(requestId, requestedPage, historyTask.getValue()));
+        historyTask.setOnFailed(e -> {
+            if (requestId != latestHistoryRequest) {
+                return;
+            }
+            Throwable ex = historyTask.getException();
+            logger.error("Failed to load encryption history", ex);
+            if (historyStatusLabel != null) {
+                historyStatusLabel.setText("❌ Failed to load history: "
+                        + (ex.getMessage() != null ? ex.getMessage() : "Unknown error"));
+            }
+            showAlert(Alert.AlertType.ERROR, "History Error",
+                    "Failed to load encryption history: "
+                            + (ex.getMessage() != null ? ex.getMessage() : "Unknown error"));
+        });
+
+        submit(historyTask);
+    }
+
+    private void applyHistoryPage(int requestId, int requestedPage, HistoryPage page) {
+        if (requestId != latestHistoryRequest) {
+            return;
+        }
+
+        int pages = Math.max(1, (int) Math.ceil(page.totalCount() / (double) PAGE_SIZE));
+        if (requestedPage >= pages && pages - 1 != requestedPage) {
+            currentPage = pages - 1;
+            loadEncryptionHistory();
+            return;
+        }
+
+        currentPage = requestedPage;
+        totalPages = pages;
+        if (historyTable != null) {
+            historyTable.getItems().setAll(page.files());
+        }
+        if (historyStatusLabel != null) {
+            historyStatusLabel.setText(page.totalCount() == 0
+                    ? "No encrypted files yet"
+                    : "Showing " + page.files().size() + " of " + page.totalCount() + " record(s)");
+        }
+        updatePaginationControls();
+    }
+
+    private void updatePaginationControls() {
+        int safeTotalPages = Math.max(1, totalPages);
+        currentPage = Math.max(0, Math.min(currentPage, safeTotalPages - 1));
+        if (pageLabel != null) {
+            pageLabel.setText("Page " + (currentPage + 1) + " of " + safeTotalPages);
+        }
+        if (previousPageButton != null) {
+            previousPageButton.setDisable(currentPage <= 0);
+        }
+        if (nextPageButton != null) {
+            nextPageButton.setDisable(currentPage >= safeTotalPages - 1);
+        }
     }
 
     @FXML
-    private void handleRefreshHistory() {
+    void handleRefreshHistory() {
         loadEncryptionHistory();
+    }
+
+    @FXML
+    void handlePreviousPage() {
+        if (currentPage > 0) {
+            currentPage--;
+            loadEncryptionHistory();
+        }
+    }
+
+    @FXML
+    void handleNextPage() {
+        if (currentPage + 1 < totalPages) {
+            currentPage++;
+            loadEncryptionHistory();
+        }
     }
 
     @FXML
@@ -428,6 +604,11 @@ public class FileEncryptController {
             showAlert(Alert.AlertType.WARNING, "No Selection", "Please select a file to delete");
             return;
         }
+        if (currentUser == null) {
+            showAlert(Alert.AlertType.ERROR, "Not Initialized",
+                    "Session is not available. Please log in again.");
+            return;
+        }
 
         Alert confirmAlert = new Alert(Alert.AlertType.CONFIRMATION);
         confirmAlert.setTitle("Remove from History");
@@ -435,30 +616,75 @@ public class FileEncryptController {
         confirmAlert.setContentText("Remove this entry from history? The encrypted file on disk will not be deleted.");
 
         Optional<ButtonType> result = confirmAlert.showAndWait();
-        if (result.isPresent() && result.get() == ButtonType.OK) {
-            ServiceContainer.getDatabase().deleteEncryptedFile(selected.getId());
-            loadEncryptionHistory();
-            showAlert(Alert.AlertType.INFORMATION, "Removed", "Entry removed from history");
+        if (result.isEmpty() || result.get() != ButtonType.OK) {
+            return;
         }
+
+        final int fileId = selected.getId();
+        final int userId = currentUser.getId();
+        Task<Boolean> deleteTask = new Task<>() {
+            @Override
+            protected Boolean call() {
+                return database.deleteEncryptedFile(fileId, userId);
+            }
+        };
+
+        deleteTask.setOnSucceeded(e -> {
+            if (Boolean.TRUE.equals(deleteTask.getValue())) {
+                showAlert(Alert.AlertType.INFORMATION, "Removed", "Entry removed from history");
+                loadEncryptionHistory();
+            } else {
+                showAlert(Alert.AlertType.WARNING, "Not Removed",
+                        "The entry no longer exists or does not belong to this user.");
+            }
+        });
+        deleteTask.setOnFailed(e -> {
+            Throwable ex = deleteTask.getException();
+            logger.error("Failed to delete history entry", ex);
+            showAlert(Alert.AlertType.ERROR, "Delete Error",
+                    "Failed to remove entry: "
+                            + (ex.getMessage() != null ? ex.getMessage() : "Unknown error"));
+        });
+
+        submit(deleteTask);
     }
 
     @FXML
     private void handleBack() {
         try {
-            FXMLLoader loader = new FXMLLoader(getClass().getResource("/com/project021/demo1/views/main.fxml"));
-            Parent root = loader.load();
-            MainController controller = loader.getController();
-            controller.initSession(currentUser, masterKey);
-
             Stage stage = (Stage) backButton.getScene().getWindow();
-            stage.setScene(new Scene(root));
-            stage.setTitle("Crypto App");
-            stage.show();
-
+            if (currentUser != null && masterKey != null) {
+                User sessionUser = currentUser;
+                // Transfer a copy of the master key to the main view, then destroy
+                // this controller's copy so the file session does not retain it.
+                SecretKey nextMasterKey = copySecretKey(masterKey);
+                navigator.switchScene(stage, ViewNavigator.MAIN_VIEW, "Crypto App",
+                        (MainController controller) -> controller.initSession(sessionUser, nextMasterKey));
+            } else {
+                navigator.switchScene(stage, ViewNavigator.MAIN_VIEW, "Crypto App", null);
+            }
         } catch (IOException e) {
             logger.error("Error navigating back", e);
             showAlert(Alert.AlertType.ERROR, "Error", "Failed to navigate back: " + e.getMessage());
+        } finally {
+            clearSession();
         }
+    }
+
+    private void submit(Task<?> task) {
+        try {
+            executorService.submit(task);
+        } catch (RejectedExecutionException e) {
+            logger.warn("Database executor rejected task; application may be shutting down", e);
+        }
+    }
+
+    private static SecretKey copySecretKey(SecretKey key) {
+        if (key == null) {
+            return null;
+        }
+        byte[] encoded = key.getEncoded();
+        return encoded == null ? null : new SecretKeySpec(encoded, key.getAlgorithm());
     }
 
     private void showAlert(Alert.AlertType type, String title, String message) {
@@ -467,5 +693,8 @@ public class FileEncryptController {
         alert.setHeaderText(null);
         alert.setContentText(message);
         alert.showAndWait();
+    }
+
+    private record HistoryPage(List<EncryptedFile> files, int totalCount) {
     }
 }

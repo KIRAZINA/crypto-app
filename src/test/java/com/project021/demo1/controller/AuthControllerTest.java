@@ -25,11 +25,10 @@ import org.testfx.framework.junit5.ApplicationExtension;
 import org.testfx.framework.junit5.Start;
 import org.testfx.util.WaitForAsyncUtils;
 
-import com.project021.demo1.database.Database;
 import com.project021.demo1.model.User;
 import com.project021.demo1.service.CryptoService;
 import com.project021.demo1.service.UserService;
-import com.project021.demo1.utils.ServiceContainer;
+import com.project021.demo1.utils.ViewNavigator;
 
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
@@ -40,21 +39,25 @@ import javafx.stage.Stage;
 class AuthControllerTest {
 
     @Mock
-    private Database database;
-    @Mock
     private CryptoService cryptoService;
     @Mock
     private UserService userService;
+    @Mock
+    private ViewNavigator navigator;
 
     private AutoCloseable closeable;
 
     @Start
     public void start(Stage stage) throws Exception {
         closeable = MockitoAnnotations.openMocks(this);
-        ServiceContainer.reset();
-        ServiceContainer.inject(database, cryptoService, userService);
 
         FXMLLoader loader = new FXMLLoader(getClass().getResource("/com/project021/demo1/views/auth.fxml"));
+        loader.setControllerFactory(controllerClass -> {
+            if (controllerClass == AuthController.class) {
+                return new AuthController(userService, cryptoService, navigator);
+            }
+            throw new IllegalArgumentException("Unexpected controller: " + controllerClass.getName());
+        });
         Parent root = loader.load();
         stage.setScene(new Scene(root));
         stage.show();
@@ -62,12 +65,11 @@ class AuthControllerTest {
 
     @BeforeEach
     void setUp() {
-        reset(userService, cryptoService, database);
+        reset(userService, cryptoService, navigator);
     }
 
     @AfterEach
     void tearDown() throws Exception {
-        ServiceContainer.reset();
         closeable.close();
     }
 
@@ -101,10 +103,14 @@ class AuthControllerTest {
             robot.clickOn("#loginButton");
             WaitForAsyncUtils.waitForFxEvents();
         });
+
+        verify(userService).login(username, password);
+        verify(navigator).showNewWindow(org.mockito.ArgumentMatchers.eq(ViewNavigator.MAIN_VIEW),
+                anyString(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test
-    void testLoginFailureShowsErrorWithoutCrashing(FxRobot robot) {
+    void testLoginFailureShowsErrorWithoutCrashing(FxRobot robot) throws Exception {
         String username = "invalid";
         String password = "wrongpass123";
 
@@ -115,14 +121,19 @@ class AuthControllerTest {
             robot.clickOn("#passwordField").write(password);
             robot.clickOn("#loginButton");
         });
+
+        verify(navigator, never()).showNewWindow(anyString(), anyString(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test
-    void testOpenRegister(FxRobot robot) {
+    void testOpenRegister(FxRobot robot) throws Exception {
         assertDoesNotThrow(() -> {
             robot.clickOn("#registerButton");
             WaitForAsyncUtils.waitForFxEvents();
         });
+
+        verify(navigator).showNewWindow(org.mockito.ArgumentMatchers.eq(ViewNavigator.REGISTER_VIEW),
+                anyString(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test

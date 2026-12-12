@@ -15,9 +15,10 @@ import org.testfx.framework.junit5.Start;
 import com.project021.demo1.database.Database;
 import com.project021.demo1.service.CryptoService;
 import com.project021.demo1.service.UserService;
+import com.project021.demo1.utils.ControllerFactory;
 import com.project021.demo1.utils.ServiceContainer;
+import com.project021.demo1.utils.ViewNavigator;
 
-import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
@@ -41,10 +42,18 @@ class LoginE2ETest {
 
         ServiceContainer.inject(database, crypto, userService);
 
+        ControllerFactory controllerFactory = new ControllerFactory(
+                ServiceContainer.getDatabase(),
+                ServiceContainer.getCryptoService(),
+                ServiceContainer.getUserService(),
+                ServiceContainer.getFileEncryptionService(),
+                ServiceContainer.getDatabaseExecutor());
+        ViewNavigator navigator = new ViewNavigator(controllerFactory);
+
         testUsername = "testuser_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         userService.register(testUsername, testPassword);
 
-        Parent root = FXMLLoader.load(getClass().getResource("/com/project021/demo1/views/auth.fxml"));
+        Parent root = navigator.load(ViewNavigator.AUTH_VIEW).root();
         stage.setScene(new Scene(root));
         stage.show();
     }

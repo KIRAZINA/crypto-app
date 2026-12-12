@@ -15,10 +15,8 @@ import org.testfx.api.FxRobot;
 import org.testfx.framework.junit5.ApplicationExtension;
 import org.testfx.framework.junit5.Start;
 
-import com.project021.demo1.database.Database;
-import com.project021.demo1.service.CryptoService;
 import com.project021.demo1.service.UserService;
-import com.project021.demo1.utils.ServiceContainer;
+import com.project021.demo1.utils.ViewNavigator;
 
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
@@ -31,21 +29,23 @@ import javafx.stage.Stage;
 class RegisterControllerTest {
 
     @Mock
-    private Database database;
-    @Mock
-    private CryptoService cryptoService;
-    @Mock
     private UserService userService;
+    @Mock
+    private ViewNavigator navigator;
 
     private AutoCloseable closeable;
 
     @Start
     public void start(Stage stage) throws Exception {
         closeable = MockitoAnnotations.openMocks(this);
-        ServiceContainer.reset();
-        ServiceContainer.inject(database, cryptoService, userService);
 
         FXMLLoader loader = new FXMLLoader(getClass().getResource("/com/project021/demo1/views/register.fxml"));
+        loader.setControllerFactory(controllerClass -> {
+            if (controllerClass == RegisterController.class) {
+                return new RegisterController(userService, navigator);
+            }
+            throw new IllegalArgumentException("Unexpected controller: " + controllerClass.getName());
+        });
         Parent root = loader.load();
         stage.setScene(new Scene(root));
         stage.show();
@@ -53,7 +53,7 @@ class RegisterControllerTest {
 
     @BeforeEach
     void setUp() {
-        reset(userService, cryptoService, database);
+        reset(userService, navigator);
     }
 
     @AfterEach
@@ -76,6 +76,7 @@ class RegisterControllerTest {
         });
 
         verify(userService).register(username, password);
+        verify(navigator).closeWindow(org.mockito.ArgumentMatchers.any());
     }
 
     @Test

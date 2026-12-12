@@ -1,11 +1,15 @@
 package com.project021.demo1.service;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
+import java.security.PrivateKey;
 import java.security.SecureRandom;
 import java.security.spec.KeySpec;
+import java.util.Arrays;
 import java.util.Base64;
 
 import javax.crypto.Cipher;
@@ -16,6 +20,8 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
+import javax.security.auth.DestroyFailedException;
+import javax.security.auth.Destroyable;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -260,20 +266,121 @@ public class CryptoService {
     }
 
     /**
-     * Securely clears a SecretKey from memory by zeroing its encoded bytes.
-     * Note: This only works for keys that expose their encoded form.
+     * Securely clears a {@link SecretKey} from memory.
+     *
+     * <p>Keys implementing {@link Destroyable} are destroyed first. Some JDK
+     * providers (including {@code SecretKeySpec} on current JDKs) only inherit
+     * the default throwing {@code destroy()} implementation, so we fall back
+     * to clearing the internal {@code key} byte array reflectively. Reflective
+     * access may be blocked by JPMS encapsulation; in that case the failure is
+     * logged at debug level and never propagated.</p>
      */
     public void clearKey(SecretKey key) {
-        if (key != null && "javax.crypto.spec.SecretKeySpec".equals(key.getClass().getName())) {
-            try {
-                java.lang.reflect.Field field = key.getClass().getDeclaredField("key");
-                field.setAccessible(true);
-                byte[] keyBytes = (byte[]) field.get(key);
-                if (keyBytes != null) {
-                    java.util.Arrays.fill(keyBytes, (byte) 0);
+        if (key == null) {
+            return;
+        }
+
+        boolean destroyed = destroyQuietly(key, "secret key");
+        if (!destroyed && key instanceof SecretKeySpec) {
+            zeroSecretKeySpec((SecretKeySpec) key);
+        }
+    }
+
+    /**
+     * Best-effort destruction of a {@link KeyPair}'s private key material.
+     *
+     * <p>{@link KeyPair} exposes final fields, so callers must also drop their
+     * own reference after invoking this method (see
+     * {@code MainController#handleLogout}). JDK RSA private keys inherit the
+     * default throwing {@code Destroyable#destroy()}; reflection fallback is
+     * attempted but is normally blocked by JPMS encapsulation, so it is treated
+     * as a non-fatal best-effort step.</p>
+     */
+    public void clearKeyPair(KeyPair keyPair) {
+        if (keyPair == null) {
+            return;
+        }
+
+        PrivateKey privateKey = keyPair.getPrivate();
+        if (privateKey != null) {
+            boolean destroyed = destroyQuietly(privateKey, "private key");
+            if (!destroyed) {
+                zeroKeyMaterialByReflection(privateKey);
+            }
+        }
+
+        // KeyPair fields are final; explicitly drop local references so the
+        // caller can null its own reference immediately after this call.
+        privateKey = null;
+    }
+
+    /**
+     * Destroys a {@link Destroyable} without letting expected failures (for
+     * example, JDK RSA keys that reject destruction) escape to callers.
+     *
+     * @return {@code true} when the target reports itself destroyed
+     */
+    private boolean destroyQuietly(Destroyable target, String description) {
+        try {
+            if (!target.isDestroyed()) {
+                target.destroy();
+            }
+            return target.isDestroyed();
+        } catch (DestroyFailedException e) {
+            // Expected for keys that do not support destruction (e.g. JDK RSA).
+            logger.debug("{} does not support secure destruction: {}", description, e.getMessage());
+        } catch (RuntimeException e) {
+            logger.warn("Unexpected error while destroying {}: {}", description, e.getMessage());
+        }
+        return false;
+    }
+
+    /**
+     * Zeroes the internal byte array of a {@link SecretKeySpec}.
+     */
+    private void zeroSecretKeySpec(SecretKeySpec key) {
+        try {
+            Field field = SecretKeySpec.class.getDeclaredField("key");
+            field.setAccessible(true);
+            byte[] keyBytes = (byte[]) field.get(key);
+            if (keyBytes != null) {
+                Arrays.fill(keyBytes, (byte) 0);
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // InaccessibleObjectException (JPMS) extends RuntimeException. This
+            // is an expected fallback failure when destroy() was not available.
+            logger.debug("Unable to reflectively clear SecretKeySpec bytes: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Reflectively zeros byte/char key material fields. This is a best-effort
+     * fallback for private keys that cannot be destroyed. BigInteger-based key
+     * material (such as JDK RSA keys) is immutable and is intentionally not
+     * touched; JPMS encapsulation usually prevents access anyway.
+     */
+    private void zeroKeyMaterialByReflection(PrivateKey privateKey) {
+        for (Class<?> clazz = privateKey.getClass(); clazz != null && clazz != Object.class; clazz = clazz.getSuperclass()) {
+            for (Field field : clazz.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())) {
+                    continue;
                 }
-            } catch (Exception e) {
-                logger.warn("Unable to securely clear key from memory: {}", e.getMessage());
+                Class<?> type = field.getType();
+                if (type != byte[].class && type != char[].class) {
+                    continue;
+                }
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(privateKey);
+                    if (value instanceof byte[] bytes) {
+                        Arrays.fill(bytes, (byte) 0);
+                    } else if (value instanceof char[] chars) {
+                        Arrays.fill(chars, '\0');
+                    }
+                } catch (ReflectiveOperationException | RuntimeException e) {
+                    logger.debug("Unable to reflectively clear private key material: {}", e.getMessage());
+                    return;
+                }
             }
         }
     }

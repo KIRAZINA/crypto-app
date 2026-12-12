@@ -1,31 +1,61 @@
 package com.project021.demo1.controller;
 
-import com.project021.demo1.model.User;
-import com.project021.demo1.service.CryptoService;
-import com.project021.demo1.service.FileEncryptionService;
-import com.project021.demo1.utils.ServiceContainer;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.MockitoAnnotations;
 import org.testfx.framework.junit5.ApplicationExtension;
 import org.testfx.framework.junit5.Start;
 
-import javax.crypto.SecretKey;
-import javax.crypto.spec.SecretKeySpec;
+import com.project021.demo1.database.Database;
+import com.project021.demo1.service.CryptoService;
+import com.project021.demo1.service.FileEncryptionService;
+import com.project021.demo1.utils.ViewNavigator;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import javafx.stage.Stage;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 
 @ExtendWith(ApplicationExtension.class)
 class FileEncryptControllerTest {
 
+    @Mock
+    private Database database;
+    @Mock
+    private CryptoService cryptoService;
+    @Mock
+    private FileEncryptionService fileEncryptionService;
+    @Mock
+    private ViewNavigator navigator;
+
+    private AutoCloseable closeable;
+    private ExecutorService executor;
+
     @Start
     public void start(Stage stage) {
-        ServiceContainer.reset();
-        ServiceContainer.inject(null, new CryptoService(), null, new FileEncryptionService());
+        closeable = MockitoAnnotations.openMocks(this);
+        executor = Executors.newSingleThreadExecutor();
         stage.show();
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        if (executor != null) {
+            executor.shutdownNow();
+        }
+        closeable.close();
+    }
+
+    private FileEncryptController newController() {
+        return new FileEncryptController(database, cryptoService, fileEncryptionService, navigator, executor);
     }
 
     @Test
@@ -33,7 +63,7 @@ class FileEncryptControllerTest {
         // A freshly constructed controller has fileKey == null.
         // The null guard at the top of both handlers checks this before
         // reaching any code that dereferences fileKey.
-        FileEncryptController controller = new FileEncryptController();
+        FileEncryptController controller = newController();
         assertFalse(controller.isFileKeyAvailable(),
                 "fileKey must be null before initSession with a valid key");
     }
@@ -43,8 +73,8 @@ class FileEncryptControllerTest {
         // Invoke the private handler via reflection from the main thread.
         // The null guard (fileKey == null) fires, calls showAlert(), which calls
         // alert.showAndWait() — that throws IllegalStateException off the FX thread.
-        // The critical guarantee: we never reach the fileKey dereference at line 271.
-        FileEncryptController controller = new FileEncryptController();
+        // The critical guarantee: we never reach a fileKey dereference.
+        FileEncryptController controller = newController();
         Method handleEncrypt = FileEncryptController.class.getDeclaredMethod("handleEncryptFile");
         handleEncrypt.setAccessible(true);
 
@@ -61,7 +91,7 @@ class FileEncryptControllerTest {
 
     @Test
     void handleDecryptFileDoesNotThrowNpeWhenFileKeyIsNull() throws Exception {
-        FileEncryptController controller = new FileEncryptController();
+        FileEncryptController controller = newController();
         Method handleDecrypt = FileEncryptController.class.getDeclaredMethod("handleDecryptFile");
         handleDecrypt.setAccessible(true);
 

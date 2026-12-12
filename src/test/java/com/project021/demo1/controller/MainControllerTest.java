@@ -7,12 +7,14 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 
 import org.junit.jupiter.api.AfterEach;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -22,11 +24,9 @@ import org.testfx.framework.junit5.ApplicationExtension;
 import org.testfx.framework.junit5.Start;
 import org.testfx.util.WaitForAsyncUtils;
 
-import com.project021.demo1.database.Database;
 import com.project021.demo1.model.User;
 import com.project021.demo1.service.CryptoService;
-import com.project021.demo1.service.UserService;
-import com.project021.demo1.utils.ServiceContainer;
+import com.project021.demo1.utils.ViewNavigator;
 
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
@@ -41,11 +41,9 @@ import javafx.stage.Stage;
 class MainControllerTest {
 
     @Mock
-    private Database database;
-    @Mock
     private CryptoService cryptoService;
     @Mock
-    private UserService userService;
+    private ViewNavigator navigator;
 
     private AutoCloseable closeable;
     private MainController controller;
@@ -58,8 +56,6 @@ class MainControllerTest {
     @Start
     public void start(Stage stage) throws Exception {
         closeable = MockitoAnnotations.openMocks(this);
-        ServiceContainer.reset();
-        ServiceContainer.inject(database, cryptoService, userService);
 
         // Generate real keys for mocking
         KeyGenerator keyGen = KeyGenerator.getInstance("AES");
@@ -76,6 +72,12 @@ class MainControllerTest {
         rsaKeyPair = keyPairGen.generateKeyPair();
 
         FXMLLoader loader = new FXMLLoader(getClass().getResource("/com/project021/demo1/views/main.fxml"));
+        loader.setControllerFactory(controllerClass -> {
+            if (controllerClass == MainController.class) {
+                return new MainController(cryptoService, navigator);
+            }
+            throw new IllegalArgumentException("Unexpected controller: " + controllerClass.getName());
+        });
         Parent root = loader.load();
         controller = loader.getController();
 
@@ -85,7 +87,6 @@ class MainControllerTest {
 
     @AfterEach
     void tearDown() throws Exception {
-        ServiceContainer.reset();
         closeable.close();
     }
 
@@ -125,7 +126,7 @@ class MainControllerTest {
         // Verify
         verify(cryptoService).encryptAES(eq("Hello World"), any());
         verify(cryptoService).decryptWithMasterKey("enc_aes", masterKey);
-        
+
         TextArea output = robot.lookup("#outputTextArea").queryAs(TextArea.class);
         assertEquals("encrypted_text", output.getText());
     }
@@ -160,14 +161,39 @@ class MainControllerTest {
         robot.interact(() -> robot.lookup("#decryptButton").queryAs(Button.class).fire());
 
         verify(cryptoService).decryptAES(eq("encrypted"), any());
-        
+
         TextArea output = robot.lookup("#outputTextArea").queryAs(TextArea.class);
         assertEquals("decrypted_text", output.getText());
     }
-    
+
     @Test
     void testLogout(FxRobot robot) {
         // Just verify it doesn't crash
         robot.clickOn("#logoutButton");
+    }
+
+    @Test
+    void testLogoutClearsRsaKeyPair(FxRobot robot) throws Exception {
+        User user = new User(1, "test", "hash", "salt");
+        user.setEncryptedAESKey("enc_aes");
+        user.setEncryptedBlowfishKey("enc_blow");
+        user.setEncryptedRSAPublicKey("enc_rsa_pub");
+        user.setEncryptedRSAPrivateKey("enc_rsa_priv");
+
+        when(cryptoService.decryptWithMasterKey("enc_aes", masterKey)).thenReturn(aesKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey("enc_blow", masterKey)).thenReturn(blowfishKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey("enc_rsa_pub", masterKey)).thenReturn(rsaKeyPair.getPublic().getEncoded());
+        when(cryptoService.decryptWithMasterKey("enc_rsa_priv", masterKey)).thenReturn(rsaKeyPair.getPrivate().getEncoded());
+
+        WaitForAsyncUtils.waitForAsyncFx(500, () -> controller.initSession(user, masterKey));
+
+        robot.interact(() -> robot.lookup("#logoutButton").queryAs(Button.class).fire());
+
+        ArgumentCaptor<KeyPair> keyPairCaptor = ArgumentCaptor.forClass(KeyPair.class);
+        verify(cryptoService).clearKeyPair(keyPairCaptor.capture());
+        assertArrayEquals(rsaKeyPair.getPrivate().getEncoded(),
+                keyPairCaptor.getValue().getPrivate().getEncoded(),
+                "Logout must pass the loaded RSA key pair to clearKeyPair");
+        verify(cryptoService).clearKey(masterKey);
     }
 }

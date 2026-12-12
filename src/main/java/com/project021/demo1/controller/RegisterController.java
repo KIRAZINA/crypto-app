@@ -1,17 +1,26 @@
 package com.project021.demo1.controller;
 
-import com.project021.demo1.utils.ServiceContainer;
+import com.project021.demo1.service.UserService;
+import com.project021.demo1.utils.ViewNavigator;
 
 import javafx.fxml.FXML;
 import javafx.scene.control.Alert;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
-import javafx.stage.Stage;
 
 public class RegisterController {
+
     @FXML private TextField usernameField;
     @FXML private PasswordField passwordField;
     @FXML private PasswordField confirmPasswordField;
+
+    private final UserService userService;
+    private final ViewNavigator navigator;
+
+    public RegisterController(UserService userService, ViewNavigator navigator) {
+        this.userService = userService;
+        this.navigator = navigator;
+    }
 
     @FXML
     private void handleRegister() {
@@ -30,9 +39,9 @@ public class RegisterController {
         }
 
         try {
-            ServiceContainer.getUserService().register(username, password);
+            userService.register(username, password);
             showSuccess("Registration successful!");
-            closeWindow();
+            navigator.closeWindow(usernameField);
         } catch (IllegalArgumentException e) {
             showError(e.getMessage());
         } catch (Exception e) {
@@ -54,9 +63,5 @@ public class RegisterController {
         alert.setHeaderText(null);
         alert.setContentText(message);
         alert.showAndWait();
-    }
-
-    private void closeWindow() {
-        ((Stage) usernameField.getScene().getWindow()).close();
     }
 }

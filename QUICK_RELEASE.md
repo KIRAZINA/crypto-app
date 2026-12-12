@@ -9,8 +9,8 @@
 3. Commit changes
 4. Create a Git tag:
    ```bash
-   git tag -a v1.0.0 -m "Release v1.0.0"
-   git push origin v1.0.0
+   git tag -a v1.0.1 -m "Release v1.0.1"
+   git push origin v1.0.1
    ```
 5. GitHub Actions will automatically build and attach the JAR to the release
 
@@ -22,10 +22,10 @@
 # Run the helper script
 build-portable.bat
 
-# Output: target/CryptoApp-1.0.0-Portable/
+# Output: target/CryptoApp-1.0.1-Portable/
 # Then zip it:
 cd target
-Compress-Archive -Path CryptoApp-1.0.0-Portable -DestinationPath CryptoApp-1.0.0-Portable.zip
+Compress-Archive -Path CryptoApp-1.0.1-Portable -DestinationPath CryptoApp-1.0.1-Portable.zip
 ```
 
 #### Build Windows EXE Installer
@@ -38,18 +38,18 @@ Compress-Archive -Path CryptoApp-1.0.0-Portable -DestinationPath CryptoApp-1.0.0
 # Run the helper script
 build-installer.bat
 
-# Output: target/installer/CryptoApp-1.0.0.exe
+# Output: target/installer/CryptoApp-1.0.1.exe
 ```
 
 ## Upload to GitHub Release
 
 1. Go to: **GitHub → Your Repo → Releases → Draft a new release**
-2. Tag: `v1.0.0`
-3. Title: `Crypto App v1.0.0`
+2. Tag: `v1.0.1`
+3. Title: `Crypto App v1.0.1`
 4. Description: Copy from `CHANGELOG.md`
 5. Attach files:
-   - `CryptoApp-1.0.0-Portable.zip`
-   - `CryptoApp-1.0.0.exe` (if built)
+   - `CryptoApp-1.0.1-Portable.zip`
+   - `CryptoApp-1.0.1.exe` (if built)
 6. Click **Publish release**
 
 ## What Users See

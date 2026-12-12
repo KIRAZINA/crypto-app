@@ -6,15 +6,15 @@ Desktop JavaFX application for text and file encryption with user authentication
 
 ## 📥 Download
 
-### Latest Release: [v1.0.0](https://github.com/KIRAZINA/crypto-app/releases/latest)
+### Latest Release: [v1.0.1](https://github.com/KIRAZINA/crypto-app/releases/latest)
 
-👉 **[Download CryptoApp-1.0.0-Portable.zip](https://github.com/KIRAZINA/crypto-app/releases/latest)**
+👉 **[Download CryptoApp-1.0.1-Portable.zip](https://github.com/KIRAZINA/crypto-app/releases/latest)**
 
 ### How to Use
 
 1. **Download** the ZIP file from [Releases](https://github.com/KIRAZINA/crypto-app/releases/latest)
 2. **Extract** to any folder
-3. **Run** `run.bat` (Windows) or `java -jar CryptoApp-1.0.0.jar` (any OS)
+3. **Run** `run.bat` (Windows) or `java -jar CryptoApp-1.0.1.jar` (any OS)
 4. **Requires Java 17+** — [download here](https://adoptium.net/) if needed
 
 That's it. No installation, no setup. Just download and run.
@@ -155,7 +155,7 @@ build-installer.bat
 # Manual
 mvn clean package -Pdist-jar -DskipTests
 "%JAVA_HOME%\bin\jpackage" --type exe --input target/dependencies ^
-    --main-jar CryptoApp-1.0.0.jar --name CryptoApp --app-version 1.0.0
+    --main-jar CryptoApp-1.0.1.jar --name CryptoApp --app-version 1.0.1
 ```
 
 See [RELEASE_GUIDE.md](RELEASE_GUIDE.md) for detailed instructions.
@@ -193,7 +193,7 @@ src/test/resources/com/project021/demo1/database.properties
 Crypto App implements several security best practices:
 
 - **Password hashing:** BCrypt with automatic salt generation
-- **Master key derivation:** PBKDF2WithHmacSHA256 with 65,536 iterations
+- **Master key derivation:** PBKDF2WithHmacSHA256 with 600,000 iterations
 - **Key encryption:** User keys are encrypted with the master key before storage
 - **Data integrity:** Blowfish encryption includes HMAC-SHA256 for tamper detection
 - **Memory security:** Cryptographic keys are cleared from memory on logout

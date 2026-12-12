@@ -1,3 +1,2 @@
 Manifest-Version: 1.0
-Main-Class: MainApp
-
+Main-Class: com.project021.demo1.Launcher

@@ -45,21 +45,21 @@ build-portable.bat
 mvn clean package -Pdist-jar -DskipTests
 ```
 
-**Output:** `target/CryptoApp-1.0.0-Portable/`
+**Output:** `target/CryptoApp-1.0.1-Portable/`
 
 **To create ZIP:**
 ```bash
 # Using 7-Zip
 cd target
-"C:\Program Files\7-Zip\7z.exe" a -tzip CryptoApp-1.0.0-Portable.zip CryptoApp-1.0.0-Portable\
+"C:\Program Files\7-Zip\7z.exe" a -tzip CryptoApp-1.0.1-Portable.zip CryptoApp-1.0.1-Portable\
 
 # Or using PowerShell
-Compress-Archive -Path target\CryptoApp-1.0.0-Portable -DestinationPath target\CryptoApp-1.0.0-Portable.zip
+Compress-Archive -Path target\CryptoApp-1.0.1-Portable -DestinationPath target\CryptoApp-1.0.1-Portable.zip
 ```
 
 **Users run it by:**
 - Double-clicking `run.bat`
-- Or: `java -jar CryptoApp-1.0.0.jar`
+- Or: `java -jar CryptoApp-1.0.1.jar`
 
 ---
 
@@ -74,15 +74,15 @@ build-installer.bat
 # Or manually
 mvn clean package -Pdist-jar -DskipTests
 mkdir target\dependencies
-copy target\CryptoApp-1.0.0.jar target\dependencies\
+copy target\CryptoApp-1.0.1.jar target\dependencies\
 
 "%JAVA_HOME%\bin\jpackage" ^
     --type exe ^
     --input target\dependencies ^
-    --main-jar CryptoApp-1.0.0.jar ^
+    --main-jar CryptoApp-1.0.1.jar ^
     --main-class com.project021.demo1.Launcher ^
     --name CryptoApp ^
-    --app-version 1.0.0 ^
+    --app-version 1.0.1 ^
     --vendor "Project021" ^
     --win-dir target\installer ^
     --win-menu ^
@@ -90,11 +90,11 @@ copy target\CryptoApp-1.0.0.jar target\dependencies\
     --win-per-user-install
 ```
 
-**Output:** `target/installer/CryptoApp-1.0.0.exe`
+**Output:** `target/installer/CryptoApp-1.0.1.exe`
 
 **To create release ZIP:**
-1. Create folder: `CryptoApp-1.0.0/`
-2. Copy `target/installer/CryptoApp-1.0.0.exe` into it
+1. Create folder: `CryptoApp-1.0.1/`
+2. Copy `target/installer/CryptoApp-1.0.1.exe` into it
 3. Add `README.md` and `LICENSE`
 4. Zip the folder
 
@@ -109,8 +109,8 @@ Before publishing a release on GitHub:
 - [ ] Run all tests: `mvn clean test`
 - [ ] Build distribution: `build-portable.bat` or `build-installer.bat`
 - [ ] Test the built distribution manually
-- [ ] Create a Git tag: `git tag -a v1.0.0 -m "Release v1.0.0"`
-- [ ] Push tag: `git push origin v1.0.0`
+- [ ] Create a Git tag: `git tag -a v1.0.1 -m "Release v1.0.1"`
+- [ ] Push tag: `git push origin v1.0.1`
 - [ ] Create GitHub Release with:
   - Release notes from `CHANGELOG.md`
   - Attached ZIP file
@@ -123,21 +123,21 @@ Before publishing a release on GitHub:
 ### Via Web UI
 
 1. Go to: **GitHub → Repository → Releases → Draft a new release**
-2. Tag version: `v1.0.0`
-3. Release title: `Crypto App v1.0.0`
+2. Tag version: `v1.0.1`
+3. Release title: `Crypto App v1.0.1`
 4. Description: Copy from `CHANGELOG.md`
 5. Attach binaries:
-   - `CryptoApp-1.0.0-Portable.zip`
-   - `CryptoApp-1.0.0-Setup.exe` (if built)
+   - `CryptoApp-1.0.1-Portable.zip`
+   - `CryptoApp-1.0.1-Setup.exe` (if built)
 6. Click **Publish release**
 
 ### Via GitHub CLI
 
 ```bash
-gh release create v1.0.0 \
-  --title "Crypto App v1.0.0" \
+gh release create v1.0.1 \
+  --title "Crypto App v1.0.1" \
   --notes "See CHANGELOG.md for details" \
-  target/CryptoApp-1.0.0-Portable.zip
+  target/CryptoApp-1.0.1-Portable.zip
 ```
 
 ---
@@ -146,18 +146,18 @@ gh release create v1.0.0 \
 
 ### For Portable ZIP Distribution
 
-1. **Download** `CryptoApp-1.0.0-Portable.zip`
+1. **Download** `CryptoApp-1.0.1-Portable.zip`
 2. **Extract** to any folder
 3. **Requirements:** Java 17+ installed
    - Download from: https://adoptium.net/
 4. **Run:** Double-click `run.bat` or execute:
    ```bash
-   java -jar CryptoApp-1.0.0.jar
+   java -jar CryptoApp-1.0.1.jar
    ```
 
 ### For EXE Installer
 
-1. **Download** `CryptoApp-1.0.0-Setup.exe`
+1. **Download** `CryptoApp-1.0.1-Setup.exe`
 2. **Run** the installer
 3. Follow the installation wizard
 4. Launch from Start Menu or Desktop shortcut
@@ -200,7 +200,7 @@ setx WIX "C:\Program Files (x86)\WiX Toolset v3.11"
 
 1. Check Java version: `java -version` (must be 17+)
 2. Check for errors in console
-3. Try with more memory: `java -Xmx512m -jar CryptoApp-1.0.0.jar`
+3. Try with more memory: `java -Xmx512m -jar CryptoApp-1.0.1.jar`
 
 ---
 
@@ -208,14 +208,14 @@ setx WIX "C:\Program Files (x86)\WiX Toolset v3.11"
 
 ```
 target/
-├── CryptoApp-1.0.0.jar                    # Fat JAR with all dependencies
-├── CryptoApp-1.0.0-Portable/              # Portable distribution
-│   ├── CryptoApp-1.0.0.jar
+├── CryptoApp-1.0.1.jar                    # Fat JAR with all dependencies
+├── CryptoApp-1.0.1-Portable/              # Portable distribution
+│   ├── CryptoApp-1.0.1.jar
 │   ├── run.bat
 │   ├── run-512m.bat
 │   └── README.md
 └── installer/
-    └── CryptoApp-1.0.0.exe                # Windows installer (if built)
+    └── CryptoApp-1.0.1.exe                # Windows installer (if built)
 ```
 
 ---

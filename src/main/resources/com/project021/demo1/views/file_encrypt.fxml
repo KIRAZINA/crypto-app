@@ -126,6 +126,16 @@
                         <Button fx:id="deleteButton" text="🗑 Remove from History" onAction="#handleDeleteSelected"
                                 styleClass="danger-button"/>
                     </HBox>
+
+                    <HBox spacing="15" alignment="CENTER">
+                        <Button fx:id="previousPageButton" text="◀ Previous" onAction="#handlePreviousPage"
+                                disable="true"/>
+                        <Label fx:id="pageLabel" text="Page 1 of 1"/>
+                        <Button fx:id="nextPageButton" text="Next ▶" onAction="#handleNextPage"
+                                disable="true"/>
+                    </HBox>
+
+                    <Label fx:id="historyStatusLabel" text="" styleClass="status-label"/>
                 </VBox>
             </Tab>
         </tabs>

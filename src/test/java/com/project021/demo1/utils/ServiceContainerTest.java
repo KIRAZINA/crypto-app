@@ -40,6 +40,8 @@ class ServiceContainerTest {
         assertNotNull(ServiceContainer.getDatabase());
         assertNotNull(ServiceContainer.getCryptoService());
         assertNotNull(ServiceContainer.getUserService());
+        assertNotNull(ServiceContainer.getDatabaseExecutor(),
+                "init must create the managed database executor");
     }
 
     @Test
@@ -48,14 +50,20 @@ class ServiceContainerTest {
         assertEquals(database, ServiceContainer.getDatabase());
         assertEquals(cryptoService, ServiceContainer.getCryptoService());
         assertEquals(userService, ServiceContainer.getUserService());
+        assertNotNull(ServiceContainer.getDatabaseExecutor());
     }
 
     @Test
-    void testReset() {
+    void testResetShutsDownExecutor() {
         ServiceContainer.inject(database, cryptoService, userService);
+        var executor = ServiceContainer.getDatabaseExecutor();
+
         ServiceContainer.reset();
+
+        assertTrue(executor.isShutdown(), "reset must shut down the managed executor");
         assertNull(ServiceContainer.getDatabase());
         assertNull(ServiceContainer.getCryptoService());
         assertNull(ServiceContainer.getUserService());
+        assertNull(ServiceContainer.getDatabaseExecutor());
     }
 }

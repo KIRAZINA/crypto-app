@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added session validation before opening file encryption window
 - Improved error handling for encryption history loading
 
+#### Maintenance
+- Synchronized build scripts, manifest, and documentation with version `1.0.1`
+- Corrected PBKDF2 documentation to `600,000` iterations
+- Hardened in-memory key clearing (`Destroyable` support, RSA private key and file-session cleanup)
+- Added global uncaught-exception logging and graceful shutdown handling
+- Verified test suite: 66 tests, 0 failures
+
 ---
 
 ## [1.0.0] — 2026-04-05
@@ -28,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 #### Authentication
 - User registration with BCrypt password hashing
 - User login with credential validation
-- Master key derivation with PBKDF2WithHmacSHA256 (65,536 iterations)
+- Master key derivation with PBKDF2WithHmacSHA256 (600,000 iterations)
 - Per-user encrypted AES, RSA, and Blowfish keys stored in SQLite
 - Rate limiting: Account locks for 60 seconds after 5 failed login attempts
 
@@ -59,7 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Separate test database for unit tests
 
 #### Developer Experience
-- Full test suite: 45 tests (Unit, Integration, E2E)
+- Full test suite: Unit, Integration, E2E
 - JaCoCo code coverage reporting
 - Java Platform Module System (module-info.java)
 - Maven profiles for portable JAR and EXE installer distributions

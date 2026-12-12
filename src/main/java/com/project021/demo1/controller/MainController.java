@@ -16,12 +16,9 @@ import org.slf4j.LoggerFactory;
 
 import com.project021.demo1.model.User;
 import com.project021.demo1.service.CryptoService;
-import com.project021.demo1.utils.ServiceContainer;
+import com.project021.demo1.utils.ViewNavigator;
 
 import javafx.fxml.FXML;
-import javafx.fxml.FXMLLoader;
-import javafx.scene.Parent;
-import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
@@ -51,6 +48,14 @@ public class MainController {
 
     private static final Logger logger = LoggerFactory.getLogger(MainController.class);
 
+    private final CryptoService cryptoService;
+    private final ViewNavigator navigator;
+
+    public MainController(CryptoService cryptoService, ViewNavigator navigator) {
+        this.cryptoService = Objects.requireNonNull(cryptoService, "CryptoService cannot be null");
+        this.navigator = Objects.requireNonNull(navigator, "ViewNavigator cannot be null");
+    }
+
     @FXML
     public void initialize() {
         algorithmComboBox.getItems().addAll(AES, RSA, BLOWFISH);
@@ -64,16 +69,15 @@ public class MainController {
             return;
         }
         try {
-            FXMLLoader loader = new FXMLLoader(getClass().getResource("/com/project021/demo1/views/file_encrypt.fxml"));
-            Parent root = loader.load();
-            FileEncryptController controller = loader.getController();
-            controller.initSession(currentUser, masterKey);
-
+            User sessionUser = currentUser;
+            // The file screen owns its copy of the master key so clearing it on
+            // navigation/close cannot invalidate this controller's key.
+            SecretKey fileViewMasterKey = copySecretKey(masterKey);
             Stage stage = (Stage) fileEncryptionButton.getScene().getWindow();
-            stage.setScene(new Scene(root));
-            stage.setTitle("Crypto App - File Encryption");
-            stage.show();
-
+            navigator.switchScene(stage, ViewNavigator.FILE_ENCRYPT_VIEW,
+                    "Crypto App - File Encryption",
+                    (FileEncryptController controller) ->
+                            controller.initSession(sessionUser, fileViewMasterKey));
         } catch (Exception e) {
             logger.error("Error opening file encryption", e);
             showError("Error opening file encryption: " + e.getMessage());
@@ -93,14 +97,12 @@ public class MainController {
     }
     
     private void decryptAndLoadUserKeys() throws Exception {
-        CryptoService crypto = ServiceContainer.getCryptoService();
-
         // Decrypt AES Key
         String encryptedAES = currentUser.getEncryptedAESKey();
         if (encryptedAES == null || encryptedAES.isEmpty()) {
             throw new IllegalStateException("AES key not found for user");
         }
-        byte[] aesKeyBytes = crypto.decryptWithMasterKey(encryptedAES, masterKey);
+        byte[] aesKeyBytes = cryptoService.decryptWithMasterKey(encryptedAES, masterKey);
         this.aesKey = new SecretKeySpec(aesKeyBytes, "AES");
 
         // Decrypt Blowfish Key
@@ -108,7 +110,7 @@ public class MainController {
         if (encryptedBlowfish == null || encryptedBlowfish.isEmpty()) {
             throw new IllegalStateException("Blowfish key not found for user");
         }
-        byte[] blowfishKeyBytes = crypto.decryptWithMasterKey(encryptedBlowfish, masterKey);
+        byte[] blowfishKeyBytes = cryptoService.decryptWithMasterKey(encryptedBlowfish, masterKey);
         this.blowfishKey = new SecretKeySpec(blowfishKeyBytes, "Blowfish");
 
         // Decrypt RSA Keys
@@ -118,8 +120,8 @@ public class MainController {
             encryptedRSAPrivate == null || encryptedRSAPrivate.isEmpty()) {
             throw new IllegalStateException("RSA keys not found for user");
         }
-        byte[] rsaPublicBytes = crypto.decryptWithMasterKey(encryptedRSAPublic, masterKey);
-        byte[] rsaPrivateBytes = crypto.decryptWithMasterKey(encryptedRSAPrivate, masterKey);
+        byte[] rsaPublicBytes = cryptoService.decryptWithMasterKey(encryptedRSAPublic, masterKey);
+        byte[] rsaPrivateBytes = cryptoService.decryptWithMasterKey(encryptedRSAPrivate, masterKey);
 
         KeyFactory keyFactory = KeyFactory.getInstance("RSA");
         RSAPublicKey publicKey = (RSAPublicKey) keyFactory.generatePublic(new X509EncodedKeySpec(rsaPublicBytes));
@@ -159,11 +161,10 @@ public class MainController {
                 return;
             }
             
-            CryptoService crypto = ServiceContainer.getCryptoService();
             String encryptedText = switch (algorithm) {
-                case AES -> crypto.encryptAES(inputText, aesKey);
-                case RSA -> crypto.encryptRSA(inputText, rsaKeyPair.getPublic());
-                case BLOWFISH -> crypto.encryptBlowfish(inputText, blowfishKey);
+                case AES -> cryptoService.encryptAES(inputText, aesKey);
+                case RSA -> cryptoService.encryptRSA(inputText, rsaKeyPair.getPublic());
+                case BLOWFISH -> cryptoService.encryptBlowfish(inputText, blowfishKey);
                 default -> throw new IllegalArgumentException("Unsupported algorithm");
             };
             
@@ -184,11 +185,10 @@ public class MainController {
                 return;
             }
             
-            CryptoService crypto = ServiceContainer.getCryptoService();
             String decryptedText = switch (algorithm) {
-                case AES -> crypto.decryptAES(inputText, aesKey);
-                case RSA -> crypto.decryptRSA(inputText, rsaKeyPair.getPrivate());
-                case BLOWFISH -> crypto.decryptBlowfish(inputText, blowfishKey);
+                case AES -> cryptoService.decryptAES(inputText, aesKey);
+                case RSA -> cryptoService.decryptRSA(inputText, rsaKeyPair.getPrivate());
+                case BLOWFISH -> cryptoService.decryptBlowfish(inputText, blowfishKey);
                 default -> throw new IllegalArgumentException("Unsupported algorithm");
             };
             
@@ -202,33 +202,35 @@ public class MainController {
     @FXML
     private void handleLogout() {
         try {
-            FXMLLoader loader = new FXMLLoader(getClass().getResource("/com/project021/demo1/views/auth.fxml"));
-            Parent root = loader.load();
-            Stage stage = new Stage();
-            stage.setTitle("Crypto App - Login");
-            stage.setScene(new Scene(root));
-            stage.show();
-
             Stage currentStage = (Stage) logoutButton.getScene().getWindow();
-            currentStage.close();
-
-            // Securely clear keys from memory
-            CryptoService cryptoService = ServiceContainer.getCryptoService();
-            if (cryptoService != null) {
-                cryptoService.clearKey(this.masterKey);
-                cryptoService.clearKey(this.aesKey);
-                cryptoService.clearKey(this.blowfishKey);
-            }
-            this.masterKey = null;
-            this.aesKey = null;
-            this.rsaKeyPair = null;
-            this.blowfishKey = null;
-            this.currentUser = null;
-
+            clearKeyMaterial();
+            navigator.switchScene(currentStage, ViewNavigator.AUTH_VIEW, "Crypto App - Login", null);
         } catch (Exception e) {
             logger.error("Error logging out", e);
             showError("Error logging out: " + e.getMessage());
         }
+    }
+
+    private void clearKeyMaterial() {
+        if (cryptoService != null) {
+            cryptoService.clearKeyPair(this.rsaKeyPair);
+            cryptoService.clearKey(this.masterKey);
+            cryptoService.clearKey(this.aesKey);
+            cryptoService.clearKey(this.blowfishKey);
+        }
+        this.masterKey = null;
+        this.aesKey = null;
+        this.rsaKeyPair = null;
+        this.blowfishKey = null;
+        this.currentUser = null;
+    }
+
+    private static SecretKey copySecretKey(SecretKey key) {
+        if (key == null) {
+            return null;
+        }
+        byte[] encoded = key.getEncoded();
+        return encoded == null ? null : new SecretKeySpec(encoded, key.getAlgorithm());
     }
 
     private void showError(String message) {
@@ -239,6 +241,3 @@ public class MainController {
         alert.showAndWait();
     }
 }
-
-
-
