@@ -3,13 +3,19 @@ package com.project021.demo1.service;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
 import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.security.SecureRandom;
+import java.security.interfaces.RSAPublicKey;
+import java.security.spec.InvalidKeySpecException;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Objects;
 
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
@@ -42,6 +48,15 @@ public class CryptoService {
     private static final int RSA_MAX_PLAINTEXT_BYTES = 190; // RSA-2048 with OAEP-SHA256
     private static final int HMAC_KEY_LENGTH = 256;
     private static final int HMAC_LENGTH = 32; // SHA-256 HMAC
+
+    public static final String PEM_BEGIN = "-----BEGIN PUBLIC KEY-----";
+    public static final String PEM_END = "-----END PUBLIC KEY-----";
+    private static final int PEM_LINE_LENGTH = 64;
+    private static final int MIN_RSA_BITS = 2048;
+
+    public static final String HYBRID_TEXT_PREFIX = "CRYP-HYBRID-V1:";
+    private static final byte[] HYBRID_TEXT_AAD = "CRYP-HYBRID-TEXT-V1".getBytes(StandardCharsets.UTF_8);
+    private static final String RSA_OAEP_TRANSFORMATION = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding";
 
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -306,6 +321,168 @@ public class CryptoService {
         return new String(cipher.doFinal(decoded), StandardCharsets.UTF_8);
     }
 
+    public String exportPublicKeyToPem(PublicKey publicKey) {
+        Objects.requireNonNull(publicKey, "Public key cannot be null");
+        byte[] encoded = publicKey.getEncoded();
+        if (encoded == null || encoded.length == 0) {
+            throw new IllegalArgumentException("Public key has no encoded form");
+        }
+        String base64 = Base64.getEncoder().encodeToString(encoded);
+        StringBuilder pem = new StringBuilder(base64.length() + 64);
+        pem.append(PEM_BEGIN).append('\n');
+        for (int offset = 0; offset < base64.length(); offset += PEM_LINE_LENGTH) {
+            pem.append(base64, offset, Math.min(offset + PEM_LINE_LENGTH, base64.length())).append('\n');
+        }
+        pem.append(PEM_END).append('\n');
+        return pem.toString();
+    }
+
+    public PublicKey importPublicKeyFromPem(String pem) {
+        if (pem == null || pem.isBlank()) {
+            throw new IllegalArgumentException("PEM public key cannot be null or empty");
+        }
+        String trimmed = pem.trim();
+        if (!trimmed.startsWith(PEM_BEGIN) || !trimmed.endsWith(PEM_END)) {
+            throw new IllegalArgumentException(
+                    "Invalid PEM: expected '-----BEGIN PUBLIC KEY-----' / '-----END PUBLIC KEY-----' framing");
+        }
+        String body = trimmed.substring(PEM_BEGIN.length(), trimmed.length() - PEM_END.length())
+                .replaceAll("\\s", "");
+        if (body.isEmpty()) {
+            throw new IllegalArgumentException("Invalid PEM: empty key material");
+        }
+        byte[] encoded;
+        try {
+            encoded = Base64.getDecoder().decode(body);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid PEM: Base64 decoding failed", e);
+        }
+        PublicKey publicKey;
+        try {
+            publicKey = KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(encoded));
+        } catch (InvalidKeySpecException e) {
+            throw new IllegalArgumentException("Invalid PEM: not an X.509 RSA public key", e);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Invalid PEM: unable to parse RSA public key", e);
+        }
+        if (!(publicKey instanceof RSAPublicKey rsaPublicKey)) {
+            throw new IllegalArgumentException("PEM does not contain an RSA public key");
+        }
+        int bits = rsaPublicKey.getModulus().bitLength();
+        if (bits < MIN_RSA_BITS) {
+            throw new IllegalArgumentException(
+                    "RSA public key is too weak: " + bits + " bits (minimum " + MIN_RSA_BITS + " required)");
+        }
+        return publicKey;
+    }
+
+    public String computePublicKeyFingerprint(PublicKey publicKey) {
+        Objects.requireNonNull(publicKey, "Public key cannot be null");
+        byte[] encoded = publicKey.getEncoded();
+        if (encoded == null || encoded.length == 0) {
+            throw new IllegalArgumentException("Public key has no encoded form");
+        }
+        byte[] digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256").digest(encoded);
+        } catch (Exception e) {
+            throw new RuntimeException("SHA-256 is not available", e);
+        }
+        StringBuilder fingerprint = new StringBuilder(digest.length * 3 - 1);
+        for (int i = 0; i < digest.length; i++) {
+            if (i > 0) {
+                fingerprint.append(':');
+            }
+            fingerprint.append(String.format("%02X", digest[i] & 0xFF));
+        }
+        return fingerprint.toString();
+    }
+
+    public String encryptHybridText(String plaintext, PublicKey recipientPublicKey) throws Exception {
+        Objects.requireNonNull(plaintext, "Plaintext cannot be null");
+        Objects.requireNonNull(recipientPublicKey, "Recipient public key cannot be null");
+
+        SecretKey ephemeralKey = generateAESKey();
+        byte[] ephemeralBytes = ephemeralKey.getEncoded();
+        try {
+            Cipher wrapCipher = Cipher.getInstance(RSA_OAEP_TRANSFORMATION);
+            wrapCipher.init(Cipher.ENCRYPT_MODE, recipientPublicKey);
+            byte[] wrappedKey = wrapCipher.doFinal(ephemeralBytes);
+
+            byte[] iv = new byte[GCM_IV_LENGTH];
+            secureRandom.nextBytes(iv);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, ephemeralKey, new GCMParameterSpec(GCM_TAG_LENGTH, iv));
+            cipher.updateAAD(HYBRID_TEXT_AAD);
+            byte[] cipherText = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+
+            Base64.Encoder encoder = Base64.getEncoder();
+            return HYBRID_TEXT_PREFIX
+                    + encoder.encodeToString(wrappedKey) + ":"
+                    + encoder.encodeToString(iv) + ":"
+                    + encoder.encodeToString(cipherText);
+        } finally {
+            if (ephemeralBytes != null) {
+                Arrays.fill(ephemeralBytes, (byte) 0);
+            }
+            clearKey(ephemeralKey);
+        }
+    }
+
+    public String decryptHybridText(String envelope, PrivateKey recipientPrivateKey) throws Exception {
+        Objects.requireNonNull(recipientPrivateKey, "Recipient private key cannot be null");
+        if (envelope == null || !envelope.startsWith(HYBRID_TEXT_PREFIX)) {
+            throw new IllegalArgumentException("Invalid hybrid envelope: missing 'CRYP-HYBRID-V1:' prefix");
+        }
+        String[] parts = envelope.substring(HYBRID_TEXT_PREFIX.length()).split(":", -1);
+        if (parts.length != 3 || parts[0].isEmpty() || parts[1].isEmpty() || parts[2].isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Invalid hybrid envelope: expected wrappedKey:iv:ciphertext fields");
+        }
+        byte[] wrappedKey = decodeBase64Field(parts[0], "wrapped key");
+        byte[] iv = decodeBase64Field(parts[1], "IV");
+        byte[] cipherText = decodeBase64Field(parts[2], "ciphertext");
+        if (iv.length != GCM_IV_LENGTH) {
+            throw new IllegalArgumentException("Invalid hybrid envelope: IV must be 12 bytes");
+        }
+
+        byte[] ephemeralBytes;
+        try {
+            Cipher unwrapCipher = Cipher.getInstance(RSA_OAEP_TRANSFORMATION);
+            unwrapCipher.init(Cipher.DECRYPT_MODE, recipientPrivateKey);
+            ephemeralBytes = unwrapCipher.doFinal(wrappedKey);
+        } catch (Exception e) {
+            throw new SecurityException("Unable to unwrap hybrid session key (wrong private key or tampered envelope)", e);
+        }
+
+        SecretKey ephemeralKey = null;
+        try {
+            ephemeralKey = new SecretKeySpec(ephemeralBytes, "AES");
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, ephemeralKey, new GCMParameterSpec(GCM_TAG_LENGTH, iv));
+            cipher.updateAAD(HYBRID_TEXT_AAD);
+            byte[] plaintext = cipher.doFinal(cipherText);
+            return new String(plaintext, StandardCharsets.UTF_8);
+        } catch (AEADBadTagException e) {
+            throw new SecurityException("Hybrid envelope authentication failed (tampered data)", e);
+        } finally {
+            if (ephemeralBytes != null) {
+                Arrays.fill(ephemeralBytes, (byte) 0);
+            }
+            if (ephemeralKey != null) {
+                clearKey(ephemeralKey);
+            }
+        }
+    }
+
+    private static byte[] decodeBase64Field(String field, String name) {
+        try {
+            return Base64.getDecoder().decode(field);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid hybrid envelope: Base64 decoding failed for " + name, e);
+        }
+    }
+
     /**
      * Securely clears a {@link SecretKey} from memory.
      *
@@ -317,6 +494,15 @@ public class CryptoService {
      * logged at debug level and never propagated.</p>
      */
     public void clearKey(SecretKey key) {
+        clearKeyMaterial(key);
+    }
+
+    /**
+     * Static backing implementation of {@link #clearKey(SecretKey)} so services
+     * that do not hold a {@code CryptoService} reference (e.g. ephemeral-key
+     * wiping in {@code FileEncryptionService}) share identical semantics.
+     */
+    public static void clearKeyMaterial(SecretKey key) {
         if (key == null) {
             return;
         }
@@ -361,7 +547,7 @@ public class CryptoService {
      *
      * @return {@code true} when the target reports itself destroyed
      */
-    private boolean destroyQuietly(Destroyable target, String description) {
+    private static boolean destroyQuietly(Destroyable target, String description) {
         try {
             if (!target.isDestroyed()) {
                 target.destroy();
@@ -379,7 +565,7 @@ public class CryptoService {
     /**
      * Zeroes the internal byte array of a {@link SecretKeySpec}.
      */
-    private void zeroSecretKeySpec(SecretKeySpec key) {
+    private static void zeroSecretKeySpec(SecretKeySpec key) {
         try {
             Field field = SecretKeySpec.class.getDeclaredField("key");
             field.setAccessible(true);

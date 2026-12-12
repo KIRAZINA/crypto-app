@@ -24,6 +24,7 @@
         <Label text="Crypto App" styleClass="header-label"/>
         <Region HBox.hgrow="ALWAYS"/>
         <Button fx:id="fileEncryptionButton" text="📁 File Encryption" onAction="#handleFileEncryption"/>
+        <Button fx:id="myPublicKeyButton" text="🔑 My Public Key" onAction="#handleMyPublicKey"/>
         <Button fx:id="changePasswordButton" text="🔒 Change Password" onAction="#handleChangePassword"/>
         <Button fx:id="logoutButton" text="Logout" onAction="#handleLogout" styleClass="danger-button"/>
     </HBox>
@@ -38,8 +39,14 @@
 
     <HBox spacing="10" alignment="CENTER_LEFT">
         <Label text="Select Algorithm:" styleClass="sub-header-label"/>
-        <ComboBox fx:id="algorithmComboBox" prefWidth="150"/>
+        <ComboBox fx:id="algorithmComboBox" prefWidth="200"/>
     </HBox>
+
+    <VBox fx:id="recipientKeyPane" spacing="5" visible="false" managed="false">
+        <Label text="Recipient Public Key (PEM):" styleClass="sub-header-label"/>
+        <TextArea fx:id="recipientPemTextArea" promptText="Paste recipient's PEM public key here..." prefHeight="90"/>
+        <Label fx:id="recipientFingerprintLabel" text="" wrapText="true" styleClass="sub-text"/>
+    </VBox>
 
     <HBox spacing="15" alignment="CENTER">
         <Button fx:id="encryptButton" text="Encrypt" onAction="#handleEncrypt"/>

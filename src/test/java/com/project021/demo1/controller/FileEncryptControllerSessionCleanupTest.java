@@ -1,5 +1,7 @@
 package com.project021.demo1.controller;
 
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -122,6 +124,43 @@ class FileEncryptControllerSessionCleanupTest {
 
         assertFalse(controller.isMasterKeyAvailable(), "master key reference must be nulled");
         assertFalse(controller.isFileKeyAvailable(), "file key reference must be nulled");
+    }
+
+    @Test
+    void clearSessionClearsRsaKeyPairAndNullsIt() throws Exception {
+        byte[] fileKeyBytes = new byte[32];
+        Arrays.fill(fileKeyBytes, (byte) 0x2A);
+        SecretKey masterKey = new SecretKeySpec(new byte[32], "AES");
+
+        KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("RSA");
+        keyPairGenerator.initialize(2048);
+        KeyPair keyPair = keyPairGenerator.generateKeyPair();
+
+        FileEncryptController controller = new FileEncryptController(
+                database, cryptoService, fileEncryptionService, navigator, executor);
+
+        when(cryptoService.decryptWithMasterKey(
+                org.mockito.ArgumentMatchers.eq("enc-file-key"),
+                org.mockito.ArgumentMatchers.eq(masterKey),
+                any(byte[].class)))
+                .thenReturn(fileKeyBytes.clone());
+        when(database.countEncryptedFilesByUserId(1)).thenReturn(0);
+        when(database.getEncryptedFilesByUserId(1, FileEncryptController.PAGE_SIZE, 0))
+                .thenReturn(Collections.emptyList());
+
+        User user = new User(1, "test", "hash", "salt");
+        user.setEncryptedFileKey("enc-file-key");
+
+        controller.initSession(user, masterKey, keyPair);
+        assertTrue(controller.isRsaKeyPairAvailable());
+
+        controller.clearSession();
+
+        verify(cryptoService).clearKeyPair(keyPair);
+        verify(cryptoService, times(2)).clearKey(any(SecretKey.class));
+        assertFalse(controller.isRsaKeyPairAvailable());
+        assertFalse(controller.isMasterKeyAvailable());
+        assertFalse(controller.isFileKeyAvailable());
     }
 
     @Test

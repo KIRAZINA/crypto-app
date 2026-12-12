@@ -2,6 +2,7 @@ package com.project021.demo1.controller;
 
 import java.security.KeyFactory;
 import java.security.KeyPair;
+import java.security.PublicKey;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
@@ -55,6 +56,10 @@ public class MainController {
     @FXML private Button logoutButton;
     @FXML private Button fileEncryptionButton;
     @FXML private Button changePasswordButton;
+    @FXML private Button myPublicKeyButton;
+    @FXML private VBox recipientKeyPane;
+    @FXML private TextArea recipientPemTextArea;
+    @FXML private Label recipientFingerprintLabel;
 
     private User currentUser;
     private SecretKey masterKey;
@@ -69,6 +74,7 @@ public class MainController {
     private static final String AES = "AES";
     private static final String RSA = "RSA";
     private static final String BLOWFISH = "Blowfish";
+    private static final String HYBRID = "Hybrid (Recipient RSA)";
 
     private static final Logger logger = LoggerFactory.getLogger(MainController.class);
 
@@ -100,8 +106,42 @@ public class MainController {
 
     @FXML
     public void initialize() {
-        algorithmComboBox.getItems().addAll(AES, RSA, BLOWFISH);
+        algorithmComboBox.getItems().addAll(AES, RSA, BLOWFISH, HYBRID);
         algorithmComboBox.getSelectionModel().selectFirst();
+        algorithmComboBox.getSelectionModel().selectedItemProperty().addListener(
+                (observable, oldValue, newValue) -> applyHybridPaneVisibility(newValue));
+        applyHybridPaneVisibility(algorithmComboBox.getValue());
+        if (recipientPemTextArea != null) {
+            recipientPemTextArea.textProperty().addListener(
+                    (observable, oldValue, newValue) -> updateRecipientFingerprint());
+        }
+    }
+
+    private void applyHybridPaneVisibility(String selectedAlgorithm) {
+        if (recipientKeyPane == null) {
+            return;
+        }
+        boolean hybrid = HYBRID.equals(selectedAlgorithm);
+        recipientKeyPane.setVisible(hybrid);
+        recipientKeyPane.setManaged(hybrid);
+    }
+
+    private void updateRecipientFingerprint() {
+        if (recipientFingerprintLabel == null || recipientPemTextArea == null) {
+            return;
+        }
+        String pem = recipientPemTextArea.getText();
+        if (pem == null || pem.isBlank()) {
+            recipientFingerprintLabel.setText("");
+            return;
+        }
+        try {
+            PublicKey recipientKey = cryptoService.importPublicKeyFromPem(pem);
+            recipientFingerprintLabel.setText("Recipient fingerprint: "
+                    + cryptoService.computePublicKeyFingerprint(recipientKey));
+        } catch (RuntimeException e) {
+            recipientFingerprintLabel.setText("Invalid PEM: " + e.getMessage());
+        }
     }
 
     @FXML
@@ -115,11 +155,15 @@ public class MainController {
             // The file screen owns its copy of the master key so clearing it on
             // navigation/close cannot invalidate this controller's key.
             SecretKey fileViewMasterKey = copySecretKey(masterKey);
+            // Likewise hand over an independent RSA key pair copy so the file
+            // screen can decrypt hybrid (.henc) files and clear its own copy
+            // on session end without touching this screen's pair.
+            KeyPair fileViewRsaKeyPair = copyKeyPair(rsaKeyPair);
             Stage stage = (Stage) fileEncryptionButton.getScene().getWindow();
             navigator.switchScene(stage, ViewNavigator.FILE_ENCRYPT_VIEW,
                     "Crypto App - File Encryption",
                     (FileEncryptController controller) ->
-                            controller.initSession(sessionUser, fileViewMasterKey));
+                            controller.initSession(sessionUser, fileViewMasterKey, fileViewRsaKeyPair));
             // The file view owns the active session now; stop this screen's
             // inactivity timer so it cannot fire against a detached scene.
             stopSessionTimeout();
@@ -434,6 +478,56 @@ public class MainController {
         return null;
     }
 
+    private PublicKey requireRecipientPublicKey() {
+        String pem = recipientPemTextArea == null ? null : recipientPemTextArea.getText();
+        if (pem == null || pem.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Paste the recipient's PEM public key before hybrid encryption.");
+        }
+        return cryptoService.importPublicKeyFromPem(pem);
+    }
+
+    @FXML
+    private void handleMyPublicKey() {
+        if (currentUser == null || rsaKeyPair == null) {
+            showError("Session not initialized. Please log in again.");
+            return;
+        }
+        String pem = cryptoService.exportPublicKeyToPem(rsaKeyPair.getPublic());
+        String fingerprint = cryptoService.computePublicKeyFingerprint(rsaKeyPair.getPublic());
+
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.setTitle("My Public Key");
+        dialog.setHeaderText("Share this PEM public key so others can encrypt for you.");
+
+        TextArea pemTextArea = new TextArea(pem);
+        pemTextArea.setEditable(false);
+        pemTextArea.setPrefWidth(440);
+        pemTextArea.setPrefRowCount(10);
+
+        Label fingerprintLabel = new Label("SHA-256 fingerprint:\n" + fingerprint);
+        fingerprintLabel.setWrapText(true);
+
+        Button copyPemButton = new Button("Copy PEM");
+        copyPemButton.setOnAction(event -> copyToClipboard(pem, "PEM public key"));
+
+        VBox content = new VBox(10, pemTextArea, fingerprintLabel, copyPemButton);
+        content.setPadding(new Insets(10));
+        dialog.getDialogPane().setContent(content);
+        dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+
+        var stylesheet = getClass().getResource("/com/project021/demo1/css/styles.css");
+        if (stylesheet != null) {
+            dialog.getDialogPane().getStylesheets().add(stylesheet.toExternalForm());
+        }
+        Window owner = myPublicKeyButton != null && myPublicKeyButton.getScene() != null
+                ? myPublicKeyButton.getScene().getWindow() : null;
+        if (owner != null) {
+            dialog.initOwner(owner);
+        }
+        dialog.showAndWait();
+    }
+
     @FXML
     private void handleCopyInput() {
         copyToClipboard(inputTextArea.getText(), "Input");
@@ -470,6 +564,7 @@ public class MainController {
                 case AES -> cryptoService.encryptAES(inputText, aesKey);
                 case RSA -> cryptoService.encryptRSA(inputText, rsaKeyPair.getPublic());
                 case BLOWFISH -> cryptoService.encryptBlowfish(inputText, blowfishKey);
+                case HYBRID -> cryptoService.encryptHybridText(inputText, requireRecipientPublicKey());
                 default -> throw new IllegalArgumentException("Unsupported algorithm");
             };
             
@@ -494,6 +589,13 @@ public class MainController {
                 case AES -> cryptoService.decryptAES(inputText, aesKey);
                 case RSA -> cryptoService.decryptRSA(inputText, rsaKeyPair.getPrivate());
                 case BLOWFISH -> cryptoService.decryptBlowfish(inputText, blowfishKey);
+                case HYBRID -> {
+                    if (rsaKeyPair == null) {
+                        throw new IllegalStateException(
+                                "RSA key pair is not loaded. Please log in again.");
+                    }
+                    yield cryptoService.decryptHybridText(inputText, rsaKeyPair.getPrivate());
+                }
                 default -> throw new IllegalArgumentException("Unsupported algorithm");
             };
             
@@ -548,6 +650,29 @@ public class MainController {
         }
         byte[] encoded = key.getEncoded();
         return encoded == null ? null : new SecretKeySpec(encoded, key.getAlgorithm());
+    }
+
+    private static KeyPair copyKeyPair(KeyPair keyPair) throws Exception {
+        if (keyPair == null) {
+            return null;
+        }
+        byte[] publicBytes = keyPair.getPublic().getEncoded();
+        byte[] privateBytes = keyPair.getPrivate().getEncoded();
+        try {
+            KeyFactory keyFactory = KeyFactory.getInstance("RSA");
+            RSAPublicKey publicKey = (RSAPublicKey) keyFactory.generatePublic(
+                    new X509EncodedKeySpec(publicBytes));
+            RSAPrivateKey privateKey = (RSAPrivateKey) keyFactory.generatePrivate(
+                    new PKCS8EncodedKeySpec(privateBytes));
+            return new KeyPair(publicKey, privateKey);
+        } finally {
+            if (publicBytes != null) {
+                Arrays.fill(publicBytes, (byte) 0);
+            }
+            if (privateBytes != null) {
+                Arrays.fill(privateBytes, (byte) 0);
+            }
+        }
     }
 
     private void showError(String message) {

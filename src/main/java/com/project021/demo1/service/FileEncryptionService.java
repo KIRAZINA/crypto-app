@@ -16,8 +16,11 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 import javax.crypto.Cipher;
@@ -51,6 +54,12 @@ public class FileEncryptionService {
     static final int MAX_CHUNK_SIZE = 16 * 1024 * 1024;
     static final int GCM_TAG_BYTES = 16;
 
+    static final byte[] HYBRID_MAGIC = {'C', 'R', 'Y', 'H'};
+    static final int HYBRID_VERSION = 1;
+    static final int HYBRID_FIXED_HEADER_SIZE = 7;
+    static final int MAX_WRAPPED_KEY_LENGTH = 8192;
+    private static final String RSA_OAEP_TRANSFORMATION = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding";
+
     private static final int AES_KEY_SIZE = 256;
     private static final int GCM_IV_LENGTH = 12;
     private static final int GCM_TAG_LENGTH = 128;
@@ -65,54 +74,208 @@ public class FileEncryptionService {
                             Consumer<Double> progressCallback) throws Exception {
         validateFile(inputFile, "Input file");
 
+        try (InputStream in = new BufferedInputStream(new FileInputStream(inputFile), DEFAULT_CHUNK_SIZE);
+             DataOutputStream out = new DataOutputStream(
+                     new BufferedOutputStream(new FileOutputStream(outputFile), DEFAULT_CHUNK_SIZE))) {
+            encryptV2Stream(in, out, key, inputFile.length(), progressCallback);
+        }
+
+        if (progressCallback != null) {
+            progressCallback.accept(1.0);
+        }
+    }
+
+    private void encryptV2Stream(InputStream in, DataOutputStream out, SecretKey key,
+                                 long fileSize, Consumer<Double> progressCallback) throws Exception {
         byte[] baseIv = new byte[BASE_IV_LENGTH];
         secureRandom.nextBytes(baseIv);
         byte[] header = buildHeader(DEFAULT_CHUNK_SIZE, baseIv);
 
-        long fileSize = inputFile.length();
         long totalPlaintextProcessed = 0;
 
-        try (InputStream in = new BufferedInputStream(new FileInputStream(inputFile), DEFAULT_CHUNK_SIZE);
-             DataOutputStream out = new DataOutputStream(
-                     new BufferedOutputStream(new FileOutputStream(outputFile), DEFAULT_CHUNK_SIZE))) {
+        out.write(header);
 
-            out.write(header);
+        byte[] current = new byte[DEFAULT_CHUNK_SIZE];
+        int currentLength = readChunk(in, current);
 
-            byte[] current = new byte[DEFAULT_CHUNK_SIZE];
-            int currentLength = readChunk(in, current);
+        if (currentLength == 0) {
+            // Empty files still get one authenticated final chunk.
+            writeChunk(out, header, baseIv, 0, current, 0, true, key);
+        } else {
+            byte[] next = new byte[DEFAULT_CHUNK_SIZE];
+            long chunkIndex = 0;
 
-            if (currentLength == 0) {
-                // Empty files still get one authenticated final chunk.
-                writeChunk(out, header, baseIv, 0, current, 0, true, key);
-            } else {
-                byte[] next = new byte[DEFAULT_CHUNK_SIZE];
-                long chunkIndex = 0;
+            while (true) {
+                int nextLength = readChunk(in, next);
+                boolean lastChunk = nextLength == 0;
 
-                while (true) {
-                    int nextLength = readChunk(in, next);
-                    boolean lastChunk = nextLength == 0;
+                writeChunk(out, header, baseIv, chunkIndex, current, currentLength,
+                        lastChunk, key);
 
-                    writeChunk(out, header, baseIv, chunkIndex, current, currentLength,
-                            lastChunk, key);
+                totalPlaintextProcessed += currentLength;
+                reportProgress(progressCallback, totalPlaintextProcessed, fileSize);
 
-                    totalPlaintextProcessed += currentLength;
-                    reportProgress(progressCallback, totalPlaintextProcessed, fileSize);
-
-                    if (lastChunk) {
-                        break;
-                    }
-
-                    byte[] swap = current;
-                    current = next;
-                    next = swap;
-                    currentLength = nextLength;
-                    chunkIndex++;
+                if (lastChunk) {
+                    break;
                 }
+
+                byte[] swap = current;
+                current = next;
+                next = swap;
+                currentLength = nextLength;
+                chunkIndex++;
+            }
+        }
+    }
+
+    /**
+     * Encrypts a file for an RSA recipient using the CRYH hybrid format:
+     * <pre>
+     * magic "CRYH" (4) | version 0x01 (1) | wrapped key length (2, unsigned BE)
+     * | wrapped ephemeral AES-256 key (N) | v2 chunked stream under the ephemeral key
+     * </pre>
+     * The ephemeral key is wiped on every path; any partial output file is
+     * deleted on failure.
+     */
+    public void encryptFileForRecipient(File inputFile, File outputFile, PublicKey recipientPublicKey,
+                                        Consumer<Double> progressCallback) throws Exception {
+        validateFile(inputFile, "Input file");
+        Objects.requireNonNull(outputFile, "Output file cannot be null");
+        if (recipientPublicKey == null) {
+            throw new IllegalArgumentException("Recipient public key cannot be null");
+        }
+
+        SecretKey ephemeralKey = generateFileEncryptionKey();
+        byte[] ephemeralBytes = ephemeralKey.getEncoded();
+        try {
+            byte[] wrappedKey;
+            try {
+                Cipher wrapCipher = Cipher.getInstance(RSA_OAEP_TRANSFORMATION);
+                wrapCipher.init(Cipher.ENCRYPT_MODE, recipientPublicKey);
+                wrappedKey = wrapCipher.doFinal(ephemeralBytes);
+            } catch (Exception e) {
+                throw new IllegalArgumentException(
+                        "Unable to wrap ephemeral key with the recipient public key", e);
+            }
+            if (wrappedKey.length > 0xFFFF) {
+                throw new IllegalArgumentException("Wrapped ephemeral key exceeds the 2-byte length field");
+            }
+
+            try (InputStream in = new BufferedInputStream(new FileInputStream(inputFile), DEFAULT_CHUNK_SIZE);
+                 DataOutputStream out = new DataOutputStream(
+                         new BufferedOutputStream(new FileOutputStream(outputFile), DEFAULT_CHUNK_SIZE))) {
+                out.write(HYBRID_MAGIC);
+                out.writeByte(HYBRID_VERSION);
+                out.writeShort(wrappedKey.length);
+                out.write(wrappedKey);
+                encryptV2Stream(in, out, ephemeralKey, inputFile.length(), progressCallback);
+            } catch (Exception e) {
+                Files.deleteIfExists(outputFile.toPath());
+                throw e;
+            }
+
+            if (progressCallback != null) {
+                progressCallback.accept(1.0);
+            }
+        } finally {
+            if (ephemeralBytes != null) {
+                Arrays.fill(ephemeralBytes, (byte) 0);
+            }
+            CryptoService.clearKeyMaterial(ephemeralKey);
+        }
+    }
+
+    /**
+     * Decrypts a CRYH hybrid file with the recipient's private key. Plaintext
+     * is streamed through a temporary file and atomically moved into place on
+     * success; the temporary file is deleted and the ephemeral key wiped on
+     * every path.
+     */
+    public void decryptHybridFile(File inputFile, File outputFile, PrivateKey recipientPrivateKey,
+                                  Consumer<Double> progressCallback) throws Exception {
+        validateFile(inputFile, "Input file");
+        Objects.requireNonNull(outputFile, "Output file cannot be null");
+        if (recipientPrivateKey == null) {
+            throw new IllegalArgumentException("Recipient private key cannot be null");
+        }
+
+        Path temporaryOutput = createTemporaryOutput(outputFile);
+        SecretKey ephemeralKey = null;
+        byte[] ephemeralBytes = null;
+        try {
+            try (DataInputStream in = new DataInputStream(
+                    new BufferedInputStream(new FileInputStream(inputFile), DEFAULT_CHUNK_SIZE))) {
+                byte[] magic = new byte[HYBRID_MAGIC.length];
+                try {
+                    in.readFully(magic);
+                    int version = in.readUnsignedByte();
+                    if (!Arrays.equals(magic, HYBRID_MAGIC)) {
+                        throw new SecurityException("Invalid hybrid magic bytes");
+                    }
+                    if (version != HYBRID_VERSION) {
+                        throw new SecurityException("Unsupported hybrid format version: " + version);
+                    }
+                    int wrappedKeyLength = in.readUnsignedShort();
+                    if (wrappedKeyLength <= 0 || wrappedKeyLength > MAX_WRAPPED_KEY_LENGTH) {
+                        throw new SecurityException("Invalid wrapped key length: " + wrappedKeyLength);
+                    }
+                    byte[] wrappedKey = new byte[wrappedKeyLength];
+                    in.readFully(wrappedKey);
+
+                    try {
+                        Cipher unwrapCipher = Cipher.getInstance(RSA_OAEP_TRANSFORMATION);
+                        unwrapCipher.init(Cipher.DECRYPT_MODE, recipientPrivateKey);
+                        ephemeralBytes = unwrapCipher.doFinal(wrappedKey);
+                    } catch (Exception e) {
+                        throw new SecurityException(
+                                "Unable to unwrap hybrid session key (wrong private key or tampered envelope)", e);
+                    }
+                    ephemeralKey = new SecretKeySpec(ephemeralBytes, "AES");
+                    Arrays.fill(ephemeralBytes, (byte) 0);
+                    ephemeralBytes = null;
+
+                    long totalEncryptedBytes = Math.max(1,
+                            inputFile.length() - HYBRID_FIXED_HEADER_SIZE - wrappedKeyLength - HEADER_SIZE);
+                    decryptV2Stream(in, temporaryOutput, ephemeralKey, progressCallback, totalEncryptedBytes);
+                } catch (EOFException e) {
+                    throw new SecurityException("Truncated hybrid header", e);
+                }
+            }
+            moveIntoPlace(temporaryOutput, outputFile);
+        } catch (Exception e) {
+            Files.deleteIfExists(temporaryOutput);
+            throw e;
+        } finally {
+            if (ephemeralBytes != null) {
+                Arrays.fill(ephemeralBytes, (byte) 0);
+            }
+            if (ephemeralKey != null) {
+                CryptoService.clearKeyMaterial(ephemeralKey);
             }
         }
 
         if (progressCallback != null) {
             progressCallback.accept(1.0);
+        }
+    }
+
+    /**
+     * Decrypts a file with a recipient private key, auto-detecting the CRYH
+     * hybrid magic. Personal {@code .enc} files must use the
+     * {@link SecretKey}-based overload instead.
+     */
+    public void decryptFile(File inputFile, File outputFile, PrivateKey recipientPrivateKey,
+                            Consumer<Double> progressCallback) throws Exception {
+        validateFile(inputFile, "Input file");
+        Objects.requireNonNull(outputFile, "Output file cannot be null");
+        if (recipientPrivateKey == null) {
+            throw new IllegalArgumentException("Recipient private key cannot be null");
+        }
+        if (hasHybridMagic(inputFile)) {
+            decryptHybridFile(inputFile, outputFile, recipientPrivateKey, progressCallback);
+        } else {
+            throw new IllegalArgumentException(
+                    "File is not a CRYP-HYBRID (.henc) file; use the SecretKey overload for personal .enc files");
         }
     }
 
@@ -143,9 +306,17 @@ public class FileEncryptionService {
 
     private void decryptV2(File inputFile, Path outputPath, SecretKey key,
                            Consumer<Double> progressCallback) throws Exception {
+        long totalEncryptedBytes = Math.max(1, inputFile.length() - HEADER_SIZE);
         try (DataInputStream in = new DataInputStream(
                 new BufferedInputStream(new FileInputStream(inputFile), DEFAULT_CHUNK_SIZE))) {
+            decryptV2Stream(in, outputPath, key, progressCallback, totalEncryptedBytes);
+        }
+    }
 
+    private void decryptV2Stream(DataInputStream in, Path outputPath, SecretKey key,
+                                 Consumer<Double> progressCallback,
+                                 long totalEncryptedBytes) throws Exception {
+        {
             byte[] header = new byte[HEADER_SIZE];
             try {
                 in.readFully(header);
@@ -164,7 +335,6 @@ public class FileEncryptionService {
             validateChunkSize(chunkSize);
             byte[] baseIv = Arrays.copyOfRange(header, 9, HEADER_SIZE);
 
-            long totalEncryptedBytes = Math.max(1, inputFile.length() - HEADER_SIZE);
             long processedEncryptedBytes = 0;
             long chunkIndex = 0;
 
@@ -347,12 +517,20 @@ public class FileEncryptionService {
     }
 
     private static boolean hasV2Magic(File inputFile) throws IOException {
-        byte[] magic = new byte[MAGIC.length];
+        return hasMagic(inputFile, MAGIC);
+    }
+
+    private static boolean hasHybridMagic(File inputFile) throws IOException {
+        return hasMagic(inputFile, HYBRID_MAGIC);
+    }
+
+    private static boolean hasMagic(File inputFile, byte[] expectedMagic) throws IOException {
+        byte[] magic = new byte[expectedMagic.length];
         int read;
         try (InputStream in = new FileInputStream(inputFile)) {
             read = in.readNBytes(magic, 0, magic.length);
         }
-        return read == magic.length && Arrays.equals(magic, MAGIC);
+        return read == magic.length && Arrays.equals(magic, expectedMagic);
     }
 
     private static Path createTemporaryOutput(File outputFile) throws IOException {
@@ -393,6 +571,29 @@ public class FileEncryptionService {
      */
     public void decryptFile(File inputFile, File outputFile, SecretKey key) throws Exception {
         decryptFile(inputFile, outputFile, key, null);
+    }
+
+    /**
+     * Decrypts a hybrid file without progress callback.
+     */
+    public void decryptFile(File inputFile, File outputFile, PrivateKey recipientPrivateKey) throws Exception {
+        decryptFile(inputFile, outputFile, recipientPrivateKey, null);
+    }
+
+    /**
+     * Encrypts a file for a recipient without progress callback.
+     */
+    public void encryptFileForRecipient(File inputFile, File outputFile, PublicKey recipientPublicKey)
+            throws Exception {
+        encryptFileForRecipient(inputFile, outputFile, recipientPublicKey, null);
+    }
+
+    /**
+     * Decrypts a hybrid file without progress callback.
+     */
+    public void decryptHybridFile(File inputFile, File outputFile, PrivateKey recipientPrivateKey)
+            throws Exception {
+        decryptHybridFile(inputFile, outputFile, recipientPrivateKey, null);
     }
 
     /**

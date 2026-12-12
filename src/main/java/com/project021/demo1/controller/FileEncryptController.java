@@ -2,6 +2,11 @@ package com.project021.demo1.controller;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.KeyPair;
+import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.time.Duration;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
@@ -32,12 +37,14 @@ import javafx.fxml.FXML;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
+import javafx.scene.control.TextArea;
 import javafx.scene.control.cell.PropertyValueFactory;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
@@ -63,6 +70,11 @@ public class FileEncryptController {
     @FXML private ProgressBar encryptProgressBar;
     @FXML private Label encryptProgressLabel;
     @FXML private Label encryptStatusLabel;
+    @FXML private CheckBox encryptHybridCheckBox;
+    @FXML private VBox recipientKeyPane;
+    @FXML private TextArea recipientPemTextArea;
+    @FXML private Label recipientFingerprintLabel;
+    @FXML private Button loadRecipientPemButton;
 
     // Decrypt Tab
     @FXML private VBox decryptDropZone;
@@ -73,6 +85,7 @@ public class FileEncryptController {
     @FXML private ProgressBar decryptProgressBar;
     @FXML private Label decryptProgressLabel;
     @FXML private Label decryptStatusLabel;
+    @FXML private CheckBox decryptHybridCheckBox;
 
     // History Tab
     @FXML private TableView<EncryptedFile> historyTable;
@@ -95,6 +108,7 @@ public class FileEncryptController {
     private User currentUser;
     private SecretKey masterKey;
     private SecretKey fileKey;
+    private KeyPair rsaKeyPair;
     private File selectedEncryptFile;
     private File selectedDecryptFile;
 
@@ -136,8 +150,18 @@ public class FileEncryptController {
     }
 
     public void initSession(User user, SecretKey masterKey) {
+        initSession(user, masterKey, null);
+    }
+
+    /**
+     * Starts a session with an owned copy of the user's RSA key pair so
+     * hybrid (.henc) files can be decrypted and the pair can be cleared by
+     * {@link #clearSession()} without affecting the main screen's pair.
+     */
+    public void initSession(User user, SecretKey masterKey, KeyPair rsaKeyPair) {
         this.currentUser = Objects.requireNonNull(user, "User cannot be null");
         this.masterKey = Objects.requireNonNull(masterKey, "Master key cannot be null");
+        this.rsaKeyPair = rsaKeyPair;
         this.currentPage = 0;
 
         // Decrypt the dedicated file-encryption key from the user's record
@@ -227,6 +251,10 @@ public class FileEncryptController {
         return masterKey != null;
     }
 
+    boolean isRsaKeyPairAvailable() {
+        return rsaKeyPair != null;
+    }
+
     int getCurrentPage() {
         return currentPage;
     }
@@ -246,10 +274,12 @@ public class FileEncryptController {
             if (cryptoService != null) {
                 cryptoService.clearKey(this.masterKey);
                 cryptoService.clearKey(this.fileKey);
+                cryptoService.clearKeyPair(this.rsaKeyPair);
             }
         } finally {
             this.masterKey = null;
             this.fileKey = null;
+            this.rsaKeyPair = null;
             this.currentUser = null;
             this.selectedEncryptFile = null;
             this.selectedDecryptFile = null;
@@ -263,6 +293,74 @@ public class FileEncryptController {
         setupTableColumns();
         installCloseHandler();
         updatePaginationControls();
+        setupHybridControls();
+    }
+
+    private void setupHybridControls() {
+        if (encryptHybridCheckBox != null && recipientKeyPane != null) {
+            Runnable applyVisibility = () -> {
+                boolean selected = encryptHybridCheckBox.isSelected();
+                recipientKeyPane.setVisible(selected);
+                recipientKeyPane.setManaged(selected);
+            };
+            encryptHybridCheckBox.selectedProperty().addListener(
+                    (observable, oldValue, newValue) -> applyVisibility.run());
+            applyVisibility.run();
+        }
+        if (recipientPemTextArea != null) {
+            recipientPemTextArea.textProperty().addListener(
+                    (observable, oldValue, newValue) -> updateRecipientFingerprint());
+        }
+    }
+
+    private void updateRecipientFingerprint() {
+        if (recipientFingerprintLabel == null || recipientPemTextArea == null) {
+            return;
+        }
+        String pem = recipientPemTextArea.getText();
+        if (pem == null || pem.isBlank()) {
+            recipientFingerprintLabel.setText("");
+            return;
+        }
+        try {
+            PublicKey recipientKey = cryptoService.importPublicKeyFromPem(pem);
+            recipientFingerprintLabel.setText("Recipient fingerprint: "
+                    + cryptoService.computePublicKeyFingerprint(recipientKey));
+        } catch (RuntimeException e) {
+            recipientFingerprintLabel.setText("Invalid PEM: " + e.getMessage());
+        }
+    }
+
+    @FXML
+    private void handleLoadRecipientPem() {
+        FileChooser fileChooser = new FileChooser();
+        fileChooser.setTitle("Select Recipient PEM Public Key");
+        fileChooser.getExtensionFilters().addAll(
+                new FileChooser.ExtensionFilter("PEM Files", "*.pem", "*.txt"),
+                new FileChooser.ExtensionFilter("All Files", "*.*"));
+        File pemFile = fileChooser.showOpenDialog(stageOf(backButton));
+        if (pemFile == null) {
+            return;
+        }
+
+        Task<String> loadTask = new Task<>() {
+            @Override
+            protected String call() throws Exception {
+                return Files.readString(pemFile.toPath(), StandardCharsets.UTF_8);
+            }
+        };
+        loadTask.setOnSucceeded(event -> {
+            if (recipientPemTextArea != null) {
+                recipientPemTextArea.setText(loadTask.getValue());
+            }
+        });
+        loadTask.setOnFailed(event -> {
+            Throwable ex = loadTask.getException();
+            logger.error("Failed to load recipient PEM file", ex);
+            showAlert(Alert.AlertType.ERROR, "Load Failed",
+                    "Failed to load PEM file: " + (ex.getMessage() != null ? ex.getMessage() : "Unknown error"));
+        });
+        submit(loadTask);
     }
 
     private void installCloseHandler() {
@@ -373,7 +471,8 @@ public class FileEncryptController {
     private void handleSelectDecryptFile() {
         FileChooser fileChooser = new FileChooser();
         fileChooser.setTitle("Select Encrypted File to Decrypt");
-        fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Encrypted Files", "*.enc"));
+        fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(
+                "Encrypted Files", "*.enc", "*.henc"));
         selectedDecryptFile = fileChooser.showOpenDialog(decryptDropZone.getScene().getWindow());
 
         if (selectedDecryptFile != null) {
@@ -411,7 +510,23 @@ public class FileEncryptController {
 
     @FXML
     private void handleEncryptFile() {
-        if (fileKey == null) {
+        boolean hybrid = encryptHybridCheckBox != null && encryptHybridCheckBox.isSelected();
+
+        PublicKey recipientPublicKey = null;
+        if (hybrid) {
+            String pem = recipientPemTextArea == null ? null : recipientPemTextArea.getText();
+            if (pem == null || pem.isBlank()) {
+                showAlert(Alert.AlertType.WARNING, "Recipient PEM Required",
+                        "Paste the recipient's PEM public key or load a .pem file before hybrid encryption.");
+                return;
+            }
+            try {
+                recipientPublicKey = cryptoService.importPublicKeyFromPem(pem);
+            } catch (IllegalArgumentException e) {
+                showAlert(Alert.AlertType.ERROR, "Invalid Recipient PEM", e.getMessage());
+                return;
+            }
+        } else if (fileKey == null) {
             showAlert(Alert.AlertType.ERROR, "Not Initialized",
                     "File encryption key is not available. Please log in again.");
             return;
@@ -429,8 +544,10 @@ public class FileEncryptController {
 
         final File inputFile = selectedEncryptFile;
         final SecretKey key = fileKey;
+        final PublicKey recipient = recipientPublicKey;
+        final boolean hybridMode = hybrid;
         final int userId = currentUser.getId();
-        final String outputFileName = inputFile.getName() + ".enc";
+        final String outputFileName = inputFile.getName() + (hybridMode ? ".henc" : ".enc");
         final File outputFile = new File(destDir, outputFileName);
 
         encryptProgressBar.setVisible(true);
@@ -441,16 +558,27 @@ public class FileEncryptController {
         Task<EncryptedFile> encryptTask = new Task<>() {
             @Override
             protected EncryptedFile call() throws Exception {
-                fileEncryptionService.encryptFile(inputFile, outputFile, key,
-                    progress -> {
-                        updateProgress(progress, 1.0);
-                        updateMessage(String.format("Encrypting: %.0f%%", progress * 100));
-                    });
+                String algorithm;
+                if (hybridMode) {
+                    fileEncryptionService.encryptFileForRecipient(inputFile, outputFile, recipient,
+                        progress -> {
+                            updateProgress(progress, 1.0);
+                            updateMessage(String.format("Encrypting: %.0f%%", progress * 100));
+                        });
+                    algorithm = "CRYP-HYBRID-V1";
+                } else {
+                    fileEncryptionService.encryptFile(inputFile, outputFile, key,
+                        progress -> {
+                            updateProgress(progress, 1.0);
+                            updateMessage(String.format("Encrypting: %.0f%%", progress * 100));
+                        });
+                    algorithm = "AES-256-GCM";
+                }
                 EncryptedFile record = new EncryptedFile(
                         userId,
                         inputFile.getName(),
                         outputFile.getAbsolutePath(),
-                        "AES-256-GCM",
+                        algorithm,
                         outputFile.length());
                 return database.saveEncryptedFile(record);
             }
@@ -493,7 +621,15 @@ public class FileEncryptController {
 
     @FXML
     private void handleDecryptFile() {
-        if (fileKey == null) {
+        boolean hybrid = decryptHybridCheckBox != null && decryptHybridCheckBox.isSelected();
+
+        if (hybrid) {
+            if (rsaKeyPair == null) {
+                showAlert(Alert.AlertType.ERROR, "RSA Key Not Available",
+                        "Your RSA key pair is not available in this session. Please log in again.");
+                return;
+            }
+        } else if (fileKey == null) {
             showAlert(Alert.AlertType.ERROR, "Not Initialized",
                     "File encryption key is not available. Please log in again.");
             return;
@@ -509,14 +645,18 @@ public class FileEncryptController {
 
         if (destDir == null) return;
 
-        // Remove .enc extension
+        // Remove .enc/.henc extension
         String originalName = selectedDecryptFile.getName();
-        if (originalName.endsWith(".enc")) {
+        if (originalName.endsWith(".henc")) {
+            originalName = originalName.substring(0, originalName.length() - 5);
+        } else if (originalName.endsWith(".enc")) {
             originalName = originalName.substring(0, originalName.length() - 4);
         }
 
         final File inputFile = selectedDecryptFile;
         final SecretKey key = fileKey;
+        final PrivateKey recipientPrivateKey = hybrid ? rsaKeyPair.getPrivate() : null;
+        final boolean hybridMode = hybrid;
         final File outputFile = new File(destDir, originalName);
 
         decryptProgressBar.setVisible(true);
@@ -527,11 +667,19 @@ public class FileEncryptController {
         Task<Void> decryptTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
-                fileEncryptionService.decryptFile(inputFile, outputFile, key,
-                    progress -> {
-                        updateProgress(progress, 1.0);
-                        updateMessage(String.format("Decrypting: %.0f%%", progress * 100));
-                    });
+                if (hybridMode) {
+                    fileEncryptionService.decryptHybridFile(inputFile, outputFile, recipientPrivateKey,
+                        progress -> {
+                            updateProgress(progress, 1.0);
+                            updateMessage(String.format("Decrypting: %.0f%%", progress * 100));
+                        });
+                } else {
+                    fileEncryptionService.decryptFile(inputFile, outputFile, key,
+                        progress -> {
+                            updateProgress(progress, 1.0);
+                            updateMessage(String.format("Decrypting: %.0f%%", progress * 100));
+                        });
+                }
                 return null;
             }
         };
