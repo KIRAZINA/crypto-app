@@ -9,6 +9,7 @@ import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -20,6 +21,7 @@ import com.project021.demo1.model.EncryptedFile;
 import com.project021.demo1.model.User;
 import com.project021.demo1.service.CryptoService;
 import com.project021.demo1.service.FileEncryptionService;
+import com.project021.demo1.utils.KeyWrapContext;
 import com.project021.demo1.utils.ViewNavigator;
 
 import javafx.concurrent.Task;
@@ -125,7 +127,14 @@ public class FileEncryptController {
         try {
             String encFileKey = user.getEncryptedFileKey();
             if (encFileKey != null && !encFileKey.isEmpty()) {
-                byte[] fileKeyBytes = cryptoService.decryptWithMasterKey(encFileKey, masterKey);
+                byte[] fileKeyBytes;
+                try {
+                    fileKeyBytes = cryptoService.decryptWithMasterKey(encFileKey, masterKey,
+                            KeyWrapContext.fileKey(user.getUsername()));
+                } catch (AEADBadTagException e) {
+                    logger.info("File key has no AAD binding; using legacy unwrap path");
+                    fileKeyBytes = cryptoService.decryptWithMasterKey(encFileKey, masterKey);
+                }
                 this.fileKey = new SecretKeySpec(fileKeyBytes, "AES");
             } else {
                 throw new IllegalStateException("File encryption key not found for user");

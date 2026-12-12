@@ -15,6 +15,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -85,12 +86,15 @@ class FileEncryptControllerSessionCleanupTest {
     }
 
     @Test
-    void clearSessionClearsMasterAndFileKeysAndNullsState() {
+    void clearSessionClearsMasterAndFileKeysAndNullsState() throws Exception {
         byte[] fileKeyBytes = new byte[32];
         Arrays.fill(fileKeyBytes, (byte) 0x2A);
         SecretKey masterKey = new SecretKeySpec(new byte[32], "AES");
 
-        when(cryptoService.decryptWithMasterKey("enc-file-key", masterKey))
+        when(cryptoService.decryptWithMasterKey(
+                org.mockito.ArgumentMatchers.eq("enc-file-key"),
+                org.mockito.ArgumentMatchers.eq(masterKey),
+                any(byte[].class)))
                 .thenReturn(fileKeyBytes.clone());
         when(database.countEncryptedFilesByUserId(1)).thenReturn(0);
         when(database.getEncryptedFilesByUserId(1, FileEncryptController.PAGE_SIZE, 0))

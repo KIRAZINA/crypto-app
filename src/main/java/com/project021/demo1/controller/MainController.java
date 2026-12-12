@@ -8,6 +8,7 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Objects;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -16,6 +17,7 @@ import org.slf4j.LoggerFactory;
 
 import com.project021.demo1.model.User;
 import com.project021.demo1.service.CryptoService;
+import com.project021.demo1.utils.KeyWrapContext;
 import com.project021.demo1.utils.ViewNavigator;
 
 import javafx.fxml.FXML;
@@ -102,7 +104,8 @@ public class MainController {
         if (encryptedAES == null || encryptedAES.isEmpty()) {
             throw new IllegalStateException("AES key not found for user");
         }
-        byte[] aesKeyBytes = cryptoService.decryptWithMasterKey(encryptedAES, masterKey);
+        byte[] aesKeyBytes = decryptUserKey(encryptedAES, masterKey,
+                KeyWrapContext.aesKey(currentUser.getUsername()));
         this.aesKey = new SecretKeySpec(aesKeyBytes, "AES");
 
         // Decrypt Blowfish Key
@@ -110,7 +113,8 @@ public class MainController {
         if (encryptedBlowfish == null || encryptedBlowfish.isEmpty()) {
             throw new IllegalStateException("Blowfish key not found for user");
         }
-        byte[] blowfishKeyBytes = cryptoService.decryptWithMasterKey(encryptedBlowfish, masterKey);
+        byte[] blowfishKeyBytes = decryptUserKey(encryptedBlowfish, masterKey,
+                KeyWrapContext.blowfishKey(currentUser.getUsername()));
         this.blowfishKey = new SecretKeySpec(blowfishKeyBytes, "Blowfish");
 
         // Decrypt RSA Keys
@@ -120,13 +124,30 @@ public class MainController {
             encryptedRSAPrivate == null || encryptedRSAPrivate.isEmpty()) {
             throw new IllegalStateException("RSA keys not found for user");
         }
-        byte[] rsaPublicBytes = cryptoService.decryptWithMasterKey(encryptedRSAPublic, masterKey);
-        byte[] rsaPrivateBytes = cryptoService.decryptWithMasterKey(encryptedRSAPrivate, masterKey);
+        byte[] rsaPublicBytes = decryptUserKey(encryptedRSAPublic, masterKey,
+                KeyWrapContext.rsaPublicKey(currentUser.getUsername()));
+        byte[] rsaPrivateBytes = decryptUserKey(encryptedRSAPrivate, masterKey,
+                KeyWrapContext.rsaPrivateKey(currentUser.getUsername()));
 
         KeyFactory keyFactory = KeyFactory.getInstance("RSA");
         RSAPublicKey publicKey = (RSAPublicKey) keyFactory.generatePublic(new X509EncodedKeySpec(rsaPublicBytes));
         RSAPrivateKey privateKey = (RSAPrivateKey) keyFactory.generatePrivate(new PKCS8EncodedKeySpec(rsaPrivateBytes));
         this.rsaKeyPair = new KeyPair(publicKey, privateKey);
+    }
+
+    /**
+     * Unwraps a key bound to its user/purpose. Accounts created before Sprint 3
+     * have no AAD on their wrapped keys, so an authentication failure triggers a
+     * one-time legacy unwrap without AAD.
+     */
+    private byte[] decryptUserKey(String encryptedKey, SecretKey masterKey, byte[] aad)
+            throws Exception {
+        try {
+            return cryptoService.decryptWithMasterKey(encryptedKey, masterKey, aad);
+        } catch (AEADBadTagException e) {
+            logger.info("Wrapped key has no AAD binding; using legacy unwrap path");
+            return cryptoService.decryptWithMasterKey(encryptedKey, masterKey);
+        }
     }
 
     @FXML

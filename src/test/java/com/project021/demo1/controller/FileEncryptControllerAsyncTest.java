@@ -2,12 +2,14 @@ package com.project021.demo1.controller;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -16,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -40,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @ExtendWith(ApplicationExtension.class)
 class FileEncryptControllerAsyncTest {
@@ -101,7 +105,8 @@ class FileEncryptControllerAsyncTest {
         AtomicReference<Thread> countThread = new AtomicReference<>();
         AtomicReference<Thread> pageThread = new AtomicReference<>();
 
-        when(cryptoService.decryptWithMasterKey("enc-file-key", masterKey)).thenReturn(new byte[32]);
+        when(cryptoService.decryptWithMasterKey(eq("enc-file-key"), eq(masterKey), any(byte[].class)))
+                .thenReturn(new byte[32]);
         when(database.countEncryptedFilesByUserId(1)).thenAnswer(invocation -> {
             countThread.set(Thread.currentThread());
             return 1;
@@ -135,7 +140,8 @@ class FileEncryptControllerAsyncTest {
             firstPage.add(file(100 + i, "page-one-" + i + ".txt", i));
         }
 
-        when(cryptoService.decryptWithMasterKey("enc-file-key", masterKey)).thenReturn(new byte[32]);
+        when(cryptoService.decryptWithMasterKey(eq("enc-file-key"), eq(masterKey), any(byte[].class)))
+                .thenReturn(new byte[32]);
         when(database.countEncryptedFilesByUserId(1)).thenReturn(21);
         when(database.getEncryptedFilesByUserId(eq(1), eq(FileEncryptController.PAGE_SIZE), eq(0)))
                 .thenReturn(firstPage);
@@ -155,6 +161,26 @@ class FileEncryptControllerAsyncTest {
         verify(database).getEncryptedFilesByUserId(1, FileEncryptController.PAGE_SIZE,
                 FileEncryptController.PAGE_SIZE);
         assertFalse(controller.getCurrentPage() > 1);
+    }
+
+    @Test
+    void legacyFileKeyWithoutAadFallsBackToPlainUnwrap() throws Exception {
+        SecretKey masterKey = new SecretKeySpec(new byte[32], "AES");
+        User user = userWithFileKey();
+
+        when(cryptoService.decryptWithMasterKey(eq("enc-file-key"), eq(masterKey), any(byte[].class)))
+                .thenThrow(new AEADBadTagException());
+        when(cryptoService.decryptWithMasterKey(eq("enc-file-key"), eq(masterKey)))
+                .thenReturn(new byte[32]);
+        when(database.countEncryptedFilesByUserId(1)).thenReturn(0);
+        when(database.getEncryptedFilesByUserId(1, FileEncryptController.PAGE_SIZE, 0))
+                .thenReturn(Collections.emptyList());
+
+        WaitForAsyncUtils.waitForAsyncFx(2000, () -> controller.initSession(user, masterKey));
+
+        assertTrue(controller.isFileKeyAvailable(),
+                "Legacy file key must load through the no-AAD fallback");
+        verify(cryptoService).decryptWithMasterKey(eq("enc-file-key"), eq(masterKey));
     }
 
     private User userWithFileKey() {

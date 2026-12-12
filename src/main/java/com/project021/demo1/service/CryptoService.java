@@ -8,10 +8,10 @@ import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.SecureRandom;
-import java.security.spec.KeySpec;
 import java.util.Arrays;
 import java.util.Base64;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -56,18 +56,46 @@ public class CryptoService {
     }
 
     public SecretKey deriveMasterKey(String password, String saltStr, int iterations) {
+        char[] passwordChars = password == null ? null : password.toCharArray();
+        try {
+            return deriveMasterKey(passwordChars, saltStr, iterations);
+        } finally {
+            if (passwordChars != null) {
+                Arrays.fill(passwordChars, '\0');
+            }
+        }
+    }
+
+    public SecretKey deriveMasterKey(char[] password, String saltStr) {
+        return deriveMasterKey(password, saltStr, ITERATIONS);
+    }
+
+    public SecretKey deriveMasterKey(char[] password, String saltStr, int iterations) {
+        if (password == null) {
+            throw new IllegalArgumentException("Password cannot be null");
+        }
+
+        PBEKeySpec spec = null;
         try {
             byte[] salt = Base64.getDecoder().decode(saltStr);
-            KeySpec spec = new PBEKeySpec(password.toCharArray(), salt, iterations, KEY_LENGTH);
+            spec = new PBEKeySpec(password, salt, iterations, KEY_LENGTH);
             SecretKeyFactory factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
             byte[] keyBytes = factory.generateSecret(spec).getEncoded();
             return new SecretKeySpec(keyBytes, "AES");
         } catch (Exception e) {
             throw new RuntimeException("Error deriving key", e);
+        } finally {
+            if (spec != null) {
+                spec.clearPassword();
+            }
         }
     }
 
     public String encryptWithMasterKey(byte[] data, SecretKey masterKey) {
+        return encryptWithMasterKey(data, masterKey, null);
+    }
+
+    public String encryptWithMasterKey(byte[] data, SecretKey masterKey, byte[] aad) {
         try {
             byte[] iv = new byte[GCM_IV_LENGTH];
             secureRandom.nextBytes(iv);
@@ -75,6 +103,9 @@ public class CryptoService {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             GCMParameterSpec spec = new GCMParameterSpec(GCM_TAG_LENGTH, iv);
             cipher.init(Cipher.ENCRYPT_MODE, masterKey, spec);
+            if (aad != null && aad.length > 0) {
+                cipher.updateAAD(aad);
+            }
             
             byte[] cipherText = cipher.doFinal(data);
             
@@ -88,7 +119,12 @@ public class CryptoService {
         }
     }
 
-    public byte[] decryptWithMasterKey(String encryptedData, SecretKey masterKey) {
+    public byte[] decryptWithMasterKey(String encryptedData, SecretKey masterKey) throws AEADBadTagException {
+        return decryptWithMasterKey(encryptedData, masterKey, null);
+    }
+
+    public byte[] decryptWithMasterKey(String encryptedData, SecretKey masterKey, byte[] aad)
+            throws AEADBadTagException {
         try {
             byte[] decoded = Base64.getDecoder().decode(encryptedData);
             
@@ -101,8 +137,13 @@ public class CryptoService {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             GCMParameterSpec spec = new GCMParameterSpec(GCM_TAG_LENGTH, iv);
             cipher.init(Cipher.DECRYPT_MODE, masterKey, spec);
+            if (aad != null && aad.length > 0) {
+                cipher.updateAAD(aad);
+            }
             
             return cipher.doFinal(cipherText);
+        } catch (AEADBadTagException e) {
+            throw e;
         } catch (Exception e) {
             throw new RuntimeException("Error decrypting with master key", e);
         }

@@ -3,6 +3,7 @@ package com.project021.demo1.controller;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 
@@ -100,10 +101,10 @@ class MainControllerTest {
         user.setEncryptedRSAPrivateKey("enc_rsa_priv");
 
         // Mock decryption of keys
-        when(cryptoService.decryptWithMasterKey("enc_aes", masterKey)).thenReturn(aesKey.getEncoded());
-        when(cryptoService.decryptWithMasterKey("enc_blow", masterKey)).thenReturn(blowfishKey.getEncoded());
-        when(cryptoService.decryptWithMasterKey("enc_rsa_pub", masterKey)).thenReturn(rsaKeyPair.getPublic().getEncoded());
-        when(cryptoService.decryptWithMasterKey("enc_rsa_priv", masterKey)).thenReturn(rsaKeyPair.getPrivate().getEncoded());
+        when(cryptoService.decryptWithMasterKey(eq("enc_aes"), eq(masterKey), any(byte[].class))).thenReturn(aesKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey(eq("enc_blow"), eq(masterKey), any(byte[].class))).thenReturn(blowfishKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey(eq("enc_rsa_pub"), eq(masterKey), any(byte[].class))).thenReturn(rsaKeyPair.getPublic().getEncoded());
+        when(cryptoService.decryptWithMasterKey(eq("enc_rsa_priv"), eq(masterKey), any(byte[].class))).thenReturn(rsaKeyPair.getPrivate().getEncoded());
 
         // Mock encryption operation
         when(cryptoService.encryptAES(anyString(), any())).thenReturn("encrypted_text");
@@ -125,7 +126,7 @@ class MainControllerTest {
 
         // Verify
         verify(cryptoService).encryptAES(eq("Hello World"), any());
-        verify(cryptoService).decryptWithMasterKey("enc_aes", masterKey);
+        verify(cryptoService).decryptWithMasterKey(eq("enc_aes"), eq(masterKey), any(byte[].class));
 
         TextArea output = robot.lookup("#outputTextArea").queryAs(TextArea.class);
         assertEquals("encrypted_text", output.getText());
@@ -140,10 +141,10 @@ class MainControllerTest {
         user.setEncryptedRSAPublicKey("enc_rsa_pub");
         user.setEncryptedRSAPrivateKey("enc_rsa_priv");
 
-        when(cryptoService.decryptWithMasterKey("enc_aes", masterKey)).thenReturn(aesKey.getEncoded());
-        when(cryptoService.decryptWithMasterKey("enc_blow", masterKey)).thenReturn(blowfishKey.getEncoded());
-        when(cryptoService.decryptWithMasterKey("enc_rsa_pub", masterKey)).thenReturn(rsaKeyPair.getPublic().getEncoded());
-        when(cryptoService.decryptWithMasterKey("enc_rsa_priv", masterKey)).thenReturn(rsaKeyPair.getPrivate().getEncoded());
+        when(cryptoService.decryptWithMasterKey(eq("enc_aes"), eq(masterKey), any(byte[].class))).thenReturn(aesKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey(eq("enc_blow"), eq(masterKey), any(byte[].class))).thenReturn(blowfishKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey(eq("enc_rsa_pub"), eq(masterKey), any(byte[].class))).thenReturn(rsaKeyPair.getPublic().getEncoded());
+        when(cryptoService.decryptWithMasterKey(eq("enc_rsa_priv"), eq(masterKey), any(byte[].class))).thenReturn(rsaKeyPair.getPrivate().getEncoded());
 
         when(cryptoService.decryptAES(anyString(), any())).thenReturn("decrypted_text");
 
@@ -167,6 +168,33 @@ class MainControllerTest {
     }
 
     @Test
+    void legacyKeysWithoutAadFallBackToPlainUnwrap(FxRobot robot) throws Exception {
+        User user = new User(1, "legacy", "hash", "salt");
+        user.setEncryptedAESKey("enc_aes");
+        user.setEncryptedBlowfishKey("enc_blow");
+        user.setEncryptedRSAPublicKey("enc_rsa_pub");
+        user.setEncryptedRSAPrivateKey("enc_rsa_priv");
+
+        when(cryptoService.decryptWithMasterKey(anyString(), eq(masterKey), any(byte[].class)))
+                .thenThrow(new AEADBadTagException());
+        when(cryptoService.decryptWithMasterKey(eq("enc_aes"), eq(masterKey)))
+                .thenReturn(aesKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey(eq("enc_blow"), eq(masterKey)))
+                .thenReturn(blowfishKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey(eq("enc_rsa_pub"), eq(masterKey)))
+                .thenReturn(rsaKeyPair.getPublic().getEncoded());
+        when(cryptoService.decryptWithMasterKey(eq("enc_rsa_priv"), eq(masterKey)))
+                .thenReturn(rsaKeyPair.getPrivate().getEncoded());
+
+        WaitForAsyncUtils.waitForAsyncFx(500, () -> controller.initSession(user, masterKey));
+
+        verify(cryptoService).decryptWithMasterKey(eq("enc_aes"), eq(masterKey));
+        verify(cryptoService).decryptWithMasterKey(eq("enc_blow"), eq(masterKey));
+        verify(cryptoService).decryptWithMasterKey(eq("enc_rsa_pub"), eq(masterKey));
+        verify(cryptoService).decryptWithMasterKey(eq("enc_rsa_priv"), eq(masterKey));
+    }
+
+    @Test
     void testLogout(FxRobot robot) {
         // Just verify it doesn't crash
         robot.clickOn("#logoutButton");
@@ -180,10 +208,10 @@ class MainControllerTest {
         user.setEncryptedRSAPublicKey("enc_rsa_pub");
         user.setEncryptedRSAPrivateKey("enc_rsa_priv");
 
-        when(cryptoService.decryptWithMasterKey("enc_aes", masterKey)).thenReturn(aesKey.getEncoded());
-        when(cryptoService.decryptWithMasterKey("enc_blow", masterKey)).thenReturn(blowfishKey.getEncoded());
-        when(cryptoService.decryptWithMasterKey("enc_rsa_pub", masterKey)).thenReturn(rsaKeyPair.getPublic().getEncoded());
-        when(cryptoService.decryptWithMasterKey("enc_rsa_priv", masterKey)).thenReturn(rsaKeyPair.getPrivate().getEncoded());
+        when(cryptoService.decryptWithMasterKey(eq("enc_aes"), eq(masterKey), any(byte[].class))).thenReturn(aesKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey(eq("enc_blow"), eq(masterKey), any(byte[].class))).thenReturn(blowfishKey.getEncoded());
+        when(cryptoService.decryptWithMasterKey(eq("enc_rsa_pub"), eq(masterKey), any(byte[].class))).thenReturn(rsaKeyPair.getPublic().getEncoded());
+        when(cryptoService.decryptWithMasterKey(eq("enc_rsa_priv"), eq(masterKey), any(byte[].class))).thenReturn(rsaKeyPair.getPrivate().getEncoded());
 
         WaitForAsyncUtils.waitForAsyncFx(500, () -> controller.initSession(user, masterKey));
 

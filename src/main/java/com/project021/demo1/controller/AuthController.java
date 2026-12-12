@@ -1,5 +1,7 @@
 package com.project021.demo1.controller;
 
+import java.util.Arrays;
+
 import javax.crypto.SecretKey;
 
 import org.slf4j.Logger;
@@ -34,14 +36,14 @@ public class AuthController {
     @FXML
     private void handleLogin() {
         String username = usernameField.getText().trim();
-        String password = passwordField.getText().trim();
-
-        if (username.isEmpty() || password.isEmpty()) {
-            showError("Please fill all fields!");
-            return;
-        }
+        char[] password = readPassword(passwordField);
 
         try {
+            if (username.isEmpty() || password.length == 0) {
+                showError("Please fill all fields!");
+                return;
+            }
+
             User user = userService.login(username, password);
             if (user != null) {
                 int iterations = user.getIterations();
@@ -62,7 +64,18 @@ public class AuthController {
         } catch (Exception e) {
             logger.error("Error during login", e);
             showError("Login failed: " + e.getMessage());
+        } finally {
+            Arrays.fill(password, '\0');
         }
+    }
+
+    private static char[] readPassword(PasswordField field) {
+        CharSequence characters = field.getCharacters();
+        char[] buffer = new char[characters.length()];
+        for (int i = 0; i < buffer.length; i++) {
+            buffer[i] = characters.charAt(i);
+        }
+        return buffer;
     }
 
     private void showError(String message) {

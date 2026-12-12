@@ -12,8 +12,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import org.mockito.Mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
@@ -33,6 +37,8 @@ import com.project021.demo1.utils.ViewNavigator;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.TextField;
 import javafx.stage.Stage;
 
 @ExtendWith(ApplicationExtension.class)
@@ -90,8 +96,9 @@ class AuthControllerTest {
         mockUser.setEncryptedRSAPrivateKey("enc_rsa_private");
         mockUser.setIterations(CryptoService.ITERATIONS);
 
-        when(userService.login(username, password)).thenReturn(mockUser);
-        when(cryptoService.deriveMasterKey(password, "salt", CryptoService.ITERATIONS)).thenReturn(masterKey);
+        when(userService.login(eq(username), any(char[].class))).thenReturn(mockUser);
+        when(cryptoService.deriveMasterKey(any(char[].class), eq("salt"), eq(CryptoService.ITERATIONS)))
+                .thenReturn(masterKey);
         when(cryptoService.decryptWithMasterKey("enc_aes", masterKey)).thenReturn(aesKey.getEncoded());
         when(cryptoService.decryptWithMasterKey("enc_blowfish", masterKey)).thenReturn(blowfishKey.getEncoded());
         when(cryptoService.decryptWithMasterKey("enc_rsa_public", masterKey)).thenReturn(rsaKeyPair.getPublic().getEncoded());
@@ -104,9 +111,35 @@ class AuthControllerTest {
             WaitForAsyncUtils.waitForFxEvents();
         });
 
-        verify(userService).login(username, password);
+        verify(userService).login(eq(username), any(char[].class));
         verify(navigator).showNewWindow(org.mockito.ArgumentMatchers.eq(ViewNavigator.MAIN_VIEW),
                 anyString(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void loginClearsPasswordBufferAfterUse(FxRobot robot) throws Exception {
+        String username = "wipeuser";
+        String password = "wipepass123";
+        User mockUser = new User(1, username, "hash", "salt");
+        SecretKey masterKey = new SecretKeySpec(new byte[16], "AES");
+        char[][] submitted = new char[1][];
+
+        when(userService.login(eq(username), any(char[].class))).thenAnswer(invocation -> {
+            submitted[0] = invocation.getArgument(1);
+            return mockUser;
+        });
+        when(cryptoService.deriveMasterKey(any(char[].class), anyString(),
+                eq(CryptoService.ITERATIONS))).thenReturn(masterKey);
+
+        robot.interact(() -> {
+            robot.lookup("#usernameField").queryAs(TextField.class).setText(username);
+            robot.lookup("#passwordField").queryAs(TextField.class).setText(password);
+            robot.lookup("#loginButton").queryAs(Button.class).fire();
+        });
+
+        assertNotNull(submitted[0], "Login must receive the password as char[]");
+        assertArrayEquals(new char[password.length()], submitted[0],
+                "AuthController must zero its password buffer in the finally block");
     }
 
     @Test
@@ -114,7 +147,7 @@ class AuthControllerTest {
         String username = "invalid";
         String password = "wrongpass123";
 
-        when(userService.login(username, password)).thenReturn(null);
+        when(userService.login(eq(username), any(char[].class))).thenReturn(null);
 
         assertDoesNotThrow(() -> {
             robot.clickOn("#usernameField").write(username);
@@ -141,6 +174,6 @@ class AuthControllerTest {
         robot.clickOn("#loginButton");
         WaitForAsyncUtils.waitForFxEvents();
 
-        verify(userService, never()).login(anyString(), anyString());
+        verify(userService, never()).login(anyString(), any(char[].class));
     }
 }

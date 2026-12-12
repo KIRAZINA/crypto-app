@@ -3,6 +3,7 @@ package com.project021.demo1.service;
 import java.security.KeyPair;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Optional;
 
 import javax.crypto.SecretKey;
@@ -11,6 +12,7 @@ import org.mindrot.jbcrypt.BCrypt;
 
 import com.project021.demo1.database.Database;
 import com.project021.demo1.model.User;
+import com.project021.demo1.utils.KeyWrapContext;
 
 public class UserService {
     private final Database database;
@@ -35,10 +37,19 @@ public class UserService {
     }
 
     public void register(String username, String password) throws Exception {
+        char[] passwordChars = password == null ? null : password.toCharArray();
+        try {
+            register(username, passwordChars);
+        } finally {
+            wipe(passwordChars);
+        }
+    }
+
+    public void register(String username, char[] password) throws Exception {
         if (username == null || username.trim().isEmpty()) {
             throw new IllegalArgumentException("Username cannot be empty");
         }
-        if (password == null || password.trim().isEmpty()) {
+        if (password == null || password.length == 0) {
             throw new IllegalArgumentException("Password cannot be empty");
         }
         validatePasswordStrength(password);
@@ -48,7 +59,9 @@ public class UserService {
         }
 
         String salt = cryptoService.generateSalt();
-        String passwordHash = BCrypt.hashpw(password, BCrypt.gensalt());
+        // jBCrypt only exposes String-based APIs, so this temporary String is
+        // unavoidable; all app-owned password buffers are char[] and wiped.
+        String passwordHash = BCrypt.hashpw(new String(password), BCrypt.gensalt());
 
         // Generate keys before any database mutation — if this step fails,
         // no row is created and no cleanup is needed.
@@ -58,15 +71,20 @@ public class UserService {
         KeyPair rsaKeyPair = cryptoService.generateRSAKeyPair();
         SecretKey blowfishKey = cryptoService.generateBlowfishKey();
 
-        // Encrypt keys
-        String encryptedAES = cryptoService.encryptWithMasterKey(aesKey.getEncoded(), masterKey);
-        String encryptedRSAPublic = cryptoService.encryptWithMasterKey(rsaKeyPair.getPublic().getEncoded(), masterKey);
-        String encryptedRSAPrivate = cryptoService.encryptWithMasterKey(rsaKeyPair.getPrivate().getEncoded(), masterKey);
-        String encryptedBlowfish = cryptoService.encryptWithMasterKey(blowfishKey.getEncoded(), masterKey);
+        // Wrap every key with AAD binding it to this user and its purpose.
+        String encryptedAES = cryptoService.encryptWithMasterKey(
+                aesKey.getEncoded(), masterKey, KeyWrapContext.aesKey(username));
+        String encryptedRSAPublic = cryptoService.encryptWithMasterKey(
+                rsaKeyPair.getPublic().getEncoded(), masterKey, KeyWrapContext.rsaPublicKey(username));
+        String encryptedRSAPrivate = cryptoService.encryptWithMasterKey(
+                rsaKeyPair.getPrivate().getEncoded(), masterKey, KeyWrapContext.rsaPrivateKey(username));
+        String encryptedBlowfish = cryptoService.encryptWithMasterKey(
+                blowfishKey.getEncoded(), masterKey, KeyWrapContext.blowfishKey(username));
 
-        // Generate a dedicated file-encryption key and encrypt it with the master key
+        // Generate a dedicated file-encryption key and wrap it with its own AAD.
         SecretKey fileKey = fileEncryptionService.generateFileEncryptionKey();
-        String encryptedFileKey = cryptoService.encryptWithMasterKey(fileKey.getEncoded(), masterKey);
+        String encryptedFileKey = cryptoService.encryptWithMasterKey(
+                fileKey.getEncoded(), masterKey, KeyWrapContext.fileKey(username));
 
         User newUser = new User(0, username, passwordHash, salt);
         newUser.setEncryptedAESKey(encryptedAES);
@@ -84,13 +102,13 @@ public class UserService {
      * Validates password strength requirements.
      * Requirements: minimum 8 characters, at least one letter and one digit.
      */
-    private void validatePasswordStrength(String password) {
-        if (password.length() < 8) {
+    private void validatePasswordStrength(char[] password) {
+        if (password.length < 8) {
             throw new IllegalArgumentException("Password must be at least 8 characters long");
         }
         boolean hasLetter = false;
         boolean hasDigit = false;
-        for (char c : password.toCharArray()) {
+        for (char c : password) {
             if (Character.isLetter(c)) hasLetter = true;
             if (Character.isDigit(c)) hasDigit = true;
         }
@@ -100,6 +118,15 @@ public class UserService {
     }
 
     public User login(String username, String password) {
+        char[] passwordChars = password == null ? null : password.toCharArray();
+        try {
+            return login(username, passwordChars);
+        } finally {
+            wipe(passwordChars);
+        }
+    }
+
+    public User login(String username, char[] password) {
         Optional<User> userOpt = database.findByUsername(username);
         if (userOpt.isEmpty()) {
             return null;
@@ -123,7 +150,10 @@ public class UserService {
             database.updateFailedAttempts(user.getId(), 0, null);
         }
 
-        if (BCrypt.checkpw(password, user.getPasswordHash())) {
+        // jBCrypt only exposes String-based APIs; use a temporary String and
+        // keep the caller-owned char[] under the caller's control.
+        String candidate = password == null ? "" : new String(password);
+        if (BCrypt.checkpw(candidate, user.getPasswordHash())) {
             // Successful login - reset failed attempts
             if (user.getFailedAttempts() > 0) {
                 database.updateFailedAttempts(user.getId(), 0, null);
@@ -140,5 +170,11 @@ public class UserService {
         database.updateFailedAttempts(user.getId(), newCount, lockedUntil);
 
         return null;
+    }
+
+    private static void wipe(char[] password) {
+        if (password != null) {
+            Arrays.fill(password, '\0');
+        }
     }
 }

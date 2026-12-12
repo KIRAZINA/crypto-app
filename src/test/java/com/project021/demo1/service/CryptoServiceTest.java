@@ -3,6 +3,7 @@ package com.project021.demo1.service;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.Mac;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -13,6 +14,8 @@ import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.util.Arrays;
 import java.util.Base64;
+
+import com.project021.demo1.utils.KeyWrapContext;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.doThrow;
@@ -52,7 +55,7 @@ class CryptoServiceTest {
     }
 
     @Test
-    void testEncryptionDecryptionRoundTrip() {
+    void testEncryptionDecryptionRoundTrip() throws Exception {
         String password = "testPassword";
         String salt = cryptoService.generateSalt();
         SecretKey masterKey = cryptoService.deriveMasterKey(password, salt);
@@ -145,6 +148,64 @@ class CryptoServiceTest {
 
         String decrypted = cryptoService.decryptRSA(encrypted, keyPair.getPrivate());
         assertEquals(original, decrypted);
+    }
+
+    @Test
+    void encryptDecryptWithAadRoundTrip() throws Exception {
+        SecretKey masterKey = cryptoService.deriveMasterKey("password123", cryptoService.generateSalt());
+        byte[] aad = KeyWrapContext.aesKey("alice");
+        byte[] plaintext = {1, 2, 3, 4};
+
+        String encrypted = cryptoService.encryptWithMasterKey(plaintext, masterKey, aad);
+
+        assertArrayEquals(plaintext, cryptoService.decryptWithMasterKey(encrypted, masterKey, aad));
+    }
+
+    @Test
+    void decryptWithWrongUsernameAadFails() throws Exception {
+        SecretKey masterKey = cryptoService.deriveMasterKey("password123", cryptoService.generateSalt());
+        String encrypted = cryptoService.encryptWithMasterKey(new byte[]{42}, masterKey,
+                KeyWrapContext.aesKey("alice"));
+
+        assertThrows(AEADBadTagException.class,
+                () -> cryptoService.decryptWithMasterKey(encrypted, masterKey,
+                        KeyWrapContext.aesKey("bob")));
+    }
+
+    @Test
+    void decryptWithWrongPurposeAadFails() throws Exception {
+        SecretKey masterKey = cryptoService.deriveMasterKey("password123", cryptoService.generateSalt());
+        String encrypted = cryptoService.encryptWithMasterKey(new byte[]{42}, masterKey,
+                KeyWrapContext.aesKey("alice"));
+
+        assertThrows(AEADBadTagException.class,
+                () -> cryptoService.decryptWithMasterKey(encrypted, masterKey,
+                        KeyWrapContext.rsaPrivateKey("alice")));
+    }
+
+    @Test
+    void legacyNoAadCiphertextFailsWhenAadIsExpected() throws Exception {
+        SecretKey masterKey = cryptoService.deriveMasterKey("password123", cryptoService.generateSalt());
+        String legacy = cryptoService.encryptWithMasterKey(new byte[]{42}, masterKey);
+
+        // This is exactly the condition the controllers detect to fall back.
+        assertThrows(AEADBadTagException.class,
+                () -> cryptoService.decryptWithMasterKey(legacy, masterKey,
+                        KeyWrapContext.aesKey("alice")));
+    }
+
+    @Test
+    void deriveMasterKeyCharBufferMatchesStringOverloadWithoutConsumingInput() {
+        String salt = cryptoService.generateSalt();
+        char[] password = "password123".toCharArray();
+        char[] expected = password.clone();
+
+        SecretKey fromChars = cryptoService.deriveMasterKey(password, salt, 1000);
+        SecretKey fromString = cryptoService.deriveMasterKey("password123", salt, 1000);
+
+        assertArrayEquals(fromString.getEncoded(), fromChars.getEncoded());
+        assertArrayEquals(expected, password,
+                "Caller-owned password buffer must not be cleared by the service");
     }
 
     @Test

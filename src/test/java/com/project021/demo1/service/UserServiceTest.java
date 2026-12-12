@@ -59,11 +59,11 @@ class UserServiceTest {
 
         when(database.findByUsername(username)).thenReturn(Optional.empty());
         when(cryptoService.generateSalt()).thenReturn(salt);
-        when(cryptoService.deriveMasterKey(anyString(), anyString())).thenReturn(mockKey);
+        when(cryptoService.deriveMasterKey(any(char[].class), anyString())).thenReturn(mockKey);
         when(cryptoService.generateAESKey()).thenReturn(mockKey);
         when(cryptoService.generateRSAKeyPair()).thenReturn(mockKeyPair);
         when(cryptoService.generateBlowfishKey()).thenReturn(mockKey);
-        when(cryptoService.encryptWithMasterKey(any(), any())).thenReturn("encrypted_key");
+        when(cryptoService.encryptWithMasterKey(any(), any(), any())).thenReturn("encrypted_key");
         when(database.save(any(User.class))).thenAnswer(invocation -> {
             User u = invocation.getArgument(0);
             return new User(1, u.getUsername(), u.getPasswordHash(), u.getSalt());
@@ -121,6 +121,24 @@ class UserServiceTest {
         assertNull(loggedIn);
     }
     
+    @Test
+    void testLoginWithCharPassword() {
+        String username = "charuser";
+        String password = "password123";
+        String salt = BCrypt.gensalt();
+        String hash = BCrypt.hashpw(password, salt);
+        User user = new User(1, username, hash, "salt");
+
+        when(database.findByUsername(username)).thenReturn(Optional.of(user));
+
+        char[] buffer = password.toCharArray();
+        User loggedIn = userService.login(username, buffer);
+
+        assertNotNull(loggedIn);
+        assertEquals(password, new String(buffer),
+                "UserService must leave wiping caller-owned buffers to the caller");
+    }
+
     @Test
     void testLoginUserNotFound() {
         when(database.findByUsername("unknown")).thenReturn(Optional.empty());

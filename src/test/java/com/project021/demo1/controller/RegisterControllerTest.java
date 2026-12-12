@@ -4,9 +4,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import org.mockito.Mock;
-import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
@@ -65,8 +67,16 @@ class RegisterControllerTest {
     void testRegisterSuccess(FxRobot robot) throws Exception {
         String username = "newuser";
         String password = "password123";
+        char[][] submitted = new char[1][];
 
-        doNothing().when(userService).register(username, password);
+        doAnswer(invocation -> {
+            // The controller wipes its buffer in a finally block, so capture the
+            // submitted password at invocation time.
+            char[] buffer = invocation.getArgument(1);
+            submitted[0] = buffer;
+            assertEquals(password, new String(buffer));
+            return null;
+        }).when(userService).register(org.mockito.ArgumentMatchers.eq(username), any(char[].class));
 
         robot.interact(() -> {
             robot.lookup("#usernameField").queryAs(TextField.class).setText(username);
@@ -75,7 +85,9 @@ class RegisterControllerTest {
             robot.lookup("#registerButton").queryAs(Button.class).fire();
         });
 
-        verify(userService).register(username, password);
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new char[password.length()], submitted[0],
+                "RegisterController must zero its password buffers in the finally block");
+        verify(userService).register(org.mockito.ArgumentMatchers.eq(username), any(char[].class));
         verify(navigator).closeWindow(org.mockito.ArgumentMatchers.any());
     }
 
@@ -88,13 +100,13 @@ class RegisterControllerTest {
             robot.lookup("#registerButton").queryAs(Button.class).fire();
         });
 
-        verify(userService, never()).register(anyString(), anyString());
+        verify(userService, never()).register(anyString(), any(char[].class));
     }
 
     @Test
     void testRegisterEmptyFields(FxRobot robot) throws Exception {
         robot.interact(() -> robot.lookup("#registerButton").queryAs(Button.class).fire());
-        verify(userService, never()).register(anyString(), anyString());
+        verify(userService, never()).register(anyString(), any(char[].class));
     }
 
     @Test
@@ -106,7 +118,7 @@ class RegisterControllerTest {
             robot.lookup("#registerButton").queryAs(Button.class).fire();
         });
 
-        verify(userService, never()).register(anyString(), anyString());
+        verify(userService, never()).register(anyString(), any(char[].class));
     }
 
     @Test
@@ -118,6 +130,6 @@ class RegisterControllerTest {
             robot.lookup("#registerButton").queryAs(Button.class).fire();
         });
 
-        verify(userService, never()).register(anyString(), anyString());
+        verify(userService, never()).register(anyString(), any(char[].class));
     }
 }

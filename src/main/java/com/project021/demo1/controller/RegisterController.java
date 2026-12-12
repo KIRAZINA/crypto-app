@@ -1,5 +1,7 @@
 package com.project021.demo1.controller;
 
+import java.util.Arrays;
+
 import com.project021.demo1.service.UserService;
 import com.project021.demo1.utils.ViewNavigator;
 
@@ -25,20 +27,20 @@ public class RegisterController {
     @FXML
     private void handleRegister() {
         String username = usernameField.getText().trim();
-        String password = passwordField.getText().trim();
-        String confirm = confirmPasswordField.getText().trim();
-
-        if (username.isEmpty() || password.isEmpty()) {
-            showError("Username and password cannot be empty!");
-            return;
-        }
-
-        if (!password.equals(confirm)) {
-            showError("Passwords do not match!");
-            return;
-        }
+        char[] password = readPassword(passwordField);
+        char[] confirm = readPassword(confirmPasswordField);
 
         try {
+            if (username.isEmpty() || password.length == 0) {
+                showError("Username and password cannot be empty!");
+                return;
+            }
+
+            if (!Arrays.equals(password, confirm)) {
+                showError("Passwords do not match!");
+                return;
+            }
+
             userService.register(username, password);
             showSuccess("Registration successful!");
             navigator.closeWindow(usernameField);
@@ -46,7 +48,19 @@ public class RegisterController {
             showError(e.getMessage());
         } catch (Exception e) {
             showError("Registration error: " + e.getMessage());
+        } finally {
+            Arrays.fill(password, '\0');
+            Arrays.fill(confirm, '\0');
         }
+    }
+
+    private static char[] readPassword(PasswordField field) {
+        CharSequence characters = field.getCharacters();
+        char[] buffer = new char[characters.length()];
+        for (int i = 0; i < buffer.length; i++) {
+            buffer[i] = characters.charAt(i);
+        }
+        return buffer;
     }
 
     private void showError(String message) {
