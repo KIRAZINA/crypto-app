@@ -1,0 +1,10 @@
+target/
+node_modules/
+dist/
+*.db
+*.vault
+*.enc
+*.henc
+!src-tauri/tests/fixtures/*.vault
+!src-tauri/tests/fixtures/*.enc
+!src-tauri/tests/fixtures/*.henc
