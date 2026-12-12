@@ -8,3 +8,4 @@ dist/
 !src-tauri/tests/fixtures/*.vault
 !src-tauri/tests/fixtures/*.enc
 !src-tauri/tests/fixtures/*.henc
+!src-tauri/tests/fixtures/java_crypto.db

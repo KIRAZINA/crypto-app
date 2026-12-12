@@ -23,6 +23,17 @@ pub const MAX_WRAPPED_KEY_LENGTH: usize = 8192;
 
 const LEGACY_IV_LENGTH: usize = 12;
 
+/// Optional progress sink receiving fractions in `0.0..=1.0`.
+pub type ProgressCb<'a> = Option<&'a (dyn Fn(f64) + Sync)>;
+
+fn report_progress(progress: ProgressCb<'_>, done: u64, total: u64) {
+    if let Some(cb) = progress {
+        if total > 0 {
+            cb(((done as f64) / (total as f64)).min(1.0));
+        }
+    }
+}
+
 fn triage_io(result: io::Result<()>, truncated_msg: &'static str) -> CryptoResult<()> {
     match result {
         Ok(()) => Ok(()),
@@ -129,6 +140,8 @@ fn encrypt_v2_stream<R: Read, W: Write>(
     reader: &mut R,
     writer: &mut W,
     key: &[u8],
+    progress: ProgressCb<'_>,
+    total_plain: u64,
 ) -> CryptoResult<()> {
     let base_iv = random_bytes(BASE_IV_LENGTH);
     let header = build_header(DEFAULT_CHUNK_SIZE as u32, &base_iv);
@@ -138,12 +151,14 @@ fn encrypt_v2_stream<R: Read, W: Write>(
     let current_len = read_chunk(reader, &mut current)?;
     if current_len == 0 {
         write_chunk(writer, &header, &base_iv, 0, &[], true, key)?;
+        report_progress(progress, 1, 1);
         return Ok(());
     }
 
     let mut next = vec![0u8; DEFAULT_CHUNK_SIZE];
     let mut chunk_index: u64 = 0;
     let mut cur_len = current_len;
+    let mut processed: u64 = 0;
     loop {
         let next_len = read_chunk(reader, &mut next)?;
         let last = next_len == 0;
@@ -156,6 +171,8 @@ fn encrypt_v2_stream<R: Read, W: Write>(
             last,
             key,
         )?;
+        processed += cur_len as u64;
+        report_progress(progress, processed, total_plain);
         if last {
             break;
         }
@@ -194,6 +211,8 @@ fn decrypt_v2_stream<R: Read, W: Write>(
     reader: &mut R,
     writer: &mut W,
     key: &[u8],
+    progress: ProgressCb<'_>,
+    total_stream: u64,
 ) -> CryptoResult<()> {
     let mut header = [0u8; HEADER_SIZE];
     triage_io(reader.read_exact(&mut header), "truncated v2 header")?;
@@ -227,6 +246,7 @@ fn decrypt_v2_stream<R: Read, W: Write>(
     validate_chunk_length(current_length, chunk_size)?;
 
     let mut chunk_index: u64 = 0;
+    let mut processed: u64 = 0;
     loop {
         let mut cipher_text = vec![0u8; current_length];
         triage_io(
@@ -243,6 +263,8 @@ fn decrypt_v2_stream<R: Read, W: Write>(
         let aad = build_aad(&header, chunk_index, last_chunk);
         let plaintext = gcm_decrypt(key, &nonce, &cipher_text, &aad)?;
         writer.write_all(&plaintext)?;
+        processed += 4 + current_length as u64;
+        report_progress(progress, processed, total_stream);
 
         if last_chunk {
             break;
@@ -283,43 +305,73 @@ fn decrypt_legacy(input: &Path, output: &Path, key: &[u8]) -> CryptoResult<()> {
 /// Encrypts a file in the v2 chunked format under a personal AES-256 key.
 /// Output is written to a temporary file and atomically moved into place.
 pub fn encrypt_file(input: &Path, output: &Path, key: &[u8]) -> CryptoResult<()> {
+    encrypt_file_with_progress(input, output, key, None)
+}
+
+/// Like `encrypt_file`, reporting plaintext progress in `0.0..=1.0`.
+pub fn encrypt_file_with_progress(
+    input: &Path,
+    output: &Path,
+    key: &[u8],
+    progress: ProgressCb<'_>,
+) -> CryptoResult<()> {
     if key.len() != 32 {
         return Err(CryptoError::InvalidKeyLength {
             expected: 32,
             actual: key.len(),
         });
     }
+    let total_plain = std::fs::metadata(input).map(|m| m.len()).unwrap_or(0);
     let temp = temp_output_path(output);
     let result = (|| -> CryptoResult<()> {
         let mut reader = BufReader::with_capacity(DEFAULT_CHUNK_SIZE, File::open(input)?);
         let mut writer = BufWriter::with_capacity(DEFAULT_CHUNK_SIZE, File::create(&temp)?);
-        encrypt_v2_stream(&mut reader, &mut writer, key)?;
+        encrypt_v2_stream(&mut reader, &mut writer, key, progress, total_plain)?;
         writer.flush()?;
         Ok(())
     })();
     cleanup_temp(result, &temp)?;
-    move_into_place(&temp, output)
+    move_into_place(&temp, output)?;
+    report_progress(progress, 1, 1);
+    Ok(())
 }
 
 /// Decrypts a v2 file, falling back to the legacy v1 one-shot format when the
 /// `CRYP` magic is absent. Output is atomically moved into place on success.
 pub fn decrypt_file(input: &Path, output: &Path, key: &[u8]) -> CryptoResult<()> {
+    decrypt_file_with_progress(input, output, key, None)
+}
+
+/// Like `decrypt_file`, reporting progress in `0.0..=1.0`.
+pub fn decrypt_file_with_progress(
+    input: &Path,
+    output: &Path,
+    key: &[u8],
+    progress: ProgressCb<'_>,
+) -> CryptoResult<()> {
     if peek_magic(input, MAGIC)? {
+        let total_stream = std::fs::metadata(input)
+            .map(|m| m.len().saturating_sub(HEADER_SIZE as u64))
+            .unwrap_or(0);
         let temp = temp_output_path(output);
         let result = (|| -> CryptoResult<()> {
             let mut reader = BufReader::with_capacity(DEFAULT_CHUNK_SIZE, File::open(input)?);
             let mut writer = BufWriter::with_capacity(DEFAULT_CHUNK_SIZE, File::create(&temp)?);
-            decrypt_v2_stream(&mut reader, &mut writer, key)?;
+            decrypt_v2_stream(&mut reader, &mut writer, key, progress, total_stream)?;
             writer.flush()?;
             Ok(())
         })();
         cleanup_temp(result, &temp)?;
-        move_into_place(&temp, output)
+        move_into_place(&temp, output)?;
+        report_progress(progress, 1, 1);
+        Ok(())
     } else {
         let temp = temp_output_path(output);
         let result = decrypt_legacy(input, &temp, key);
         cleanup_temp(result, &temp)?;
-        move_into_place(&temp, output)
+        move_into_place(&temp, output)?;
+        report_progress(progress, 1, 1);
+        Ok(())
     }
 }
 
@@ -330,6 +382,16 @@ pub fn encrypt_file_for_recipient(
     output: &Path,
     recipient_public_key: &RsaPublicKey,
 ) -> CryptoResult<()> {
+    encrypt_file_for_recipient_with_progress(input, output, recipient_public_key, None)
+}
+
+/// Like `encrypt_file_for_recipient`, reporting progress in `0.0..=1.0`.
+pub fn encrypt_file_for_recipient_with_progress(
+    input: &Path,
+    output: &Path,
+    recipient_public_key: &RsaPublicKey,
+    progress: ProgressCb<'_>,
+) -> CryptoResult<()> {
     let ephemeral: Zeroizing<Vec<u8>> = generate_aes_key();
     let wrapped = encrypt_rsa_bytes(&ephemeral, recipient_public_key)?;
     if wrapped.len() > u16::MAX as usize {
@@ -337,6 +399,7 @@ pub fn encrypt_file_for_recipient(
             "wrapped ephemeral key exceeds the 2-byte length field".to_string(),
         ));
     }
+    let total_plain = std::fs::metadata(input).map(|m| m.len()).unwrap_or(0);
     let temp = temp_output_path(output);
     let result = (|| -> CryptoResult<()> {
         let mut reader = BufReader::with_capacity(DEFAULT_CHUNK_SIZE, File::open(input)?);
@@ -345,12 +408,14 @@ pub fn encrypt_file_for_recipient(
         writer.write_all(&[HYBRID_VERSION])?;
         writer.write_all(&(wrapped.len() as u16).to_be_bytes())?;
         writer.write_all(&wrapped)?;
-        encrypt_v2_stream(&mut reader, &mut writer, &ephemeral)?;
+        encrypt_v2_stream(&mut reader, &mut writer, &ephemeral, progress, total_plain)?;
         writer.flush()?;
         Ok(())
     })();
     cleanup_temp(result, &temp)?;
-    move_into_place(&temp, output)
+    move_into_place(&temp, output)?;
+    report_progress(progress, 1, 1);
+    Ok(())
 }
 
 /// Decrypts a `CRYH` hybrid file with the recipient's private key.
@@ -358,6 +423,16 @@ pub fn decrypt_hybrid_file(
     input: &Path,
     output: &Path,
     recipient_private_key: &RsaPrivateKey,
+) -> CryptoResult<()> {
+    decrypt_hybrid_file_with_progress(input, output, recipient_private_key, None)
+}
+
+/// Like `decrypt_hybrid_file`, reporting progress in `0.0..=1.0`.
+pub fn decrypt_hybrid_file_with_progress(
+    input: &Path,
+    output: &Path,
+    recipient_private_key: &RsaPrivateKey,
+    progress: ProgressCb<'_>,
 ) -> CryptoResult<()> {
     let temp = temp_output_path(output);
     let result = (|| -> CryptoResult<()> {
@@ -390,13 +465,21 @@ pub fn decrypt_hybrid_file(
             )
         })?;
 
+        let total_stream = std::fs::metadata(input)
+            .map(|m| {
+                m.len()
+                    .saturating_sub((HYBRID_FIXED_HEADER_SIZE + wrapped_len + HEADER_SIZE) as u64)
+            })
+            .unwrap_or(0);
         let mut writer = BufWriter::with_capacity(DEFAULT_CHUNK_SIZE, File::create(&temp)?);
-        decrypt_v2_stream(&mut reader, &mut writer, &ephemeral)?;
+        decrypt_v2_stream(&mut reader, &mut writer, &ephemeral, progress, total_stream)?;
         writer.flush()?;
         Ok(())
     })();
     cleanup_temp(result, &temp)?;
-    move_into_place(&temp, output)
+    move_into_place(&temp, output)?;
+    report_progress(progress, 1, 1);
+    Ok(())
 }
 
 /// Decrypts a file with a recipient private key, auto-detecting the `CRYH`
@@ -406,8 +489,18 @@ pub fn decrypt_file_with_private_key(
     output: &Path,
     recipient_private_key: &RsaPrivateKey,
 ) -> CryptoResult<()> {
+    decrypt_file_with_private_key_progress(input, output, recipient_private_key, None)
+}
+
+/// Like `decrypt_file_with_private_key`, reporting progress in `0.0..=1.0`.
+pub fn decrypt_file_with_private_key_progress(
+    input: &Path,
+    output: &Path,
+    recipient_private_key: &RsaPrivateKey,
+    progress: ProgressCb<'_>,
+) -> CryptoResult<()> {
     if peek_magic(input, HYBRID_MAGIC)? {
-        decrypt_hybrid_file(input, output, recipient_private_key)
+        decrypt_hybrid_file_with_progress(input, output, recipient_private_key, progress)
     } else {
         Err(CryptoError::MalformedFormat(
             "file is not a CRYP-HYBRID (.henc) file; use the SecretKey overload for personal .enc files"
@@ -441,6 +534,44 @@ mod tests {
         encrypt_file(&plain, &enc, &key).expect("encrypt_file");
         decrypt_file(&enc, &dec, &key).expect("decrypt_file");
         assert_eq!(std::fs::read(&dec).expect("read dec"), data);
+        let _ = std::fs::remove_file(&plain);
+        let _ = std::fs::remove_file(&enc);
+        let _ = std::fs::remove_file(&dec);
+    }
+
+    #[test]
+    fn progress_reports_monotonic_to_one() {
+        use std::sync::Mutex;
+        let key = generate_aes_key();
+        let plain = temp_path("prog-plain");
+        let enc = temp_path("prog-enc");
+        let dec = temp_path("prog-dec");
+        let data: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&plain, &data).expect("write plain");
+        let enc_events: Mutex<Vec<f64>> = Mutex::new(Vec::new());
+        let dec_events: Mutex<Vec<f64>> = Mutex::new(Vec::new());
+        let enc_cb = |v: f64| {
+            if let Ok(mut g) = enc_events.lock() {
+                g.push(v);
+            }
+        };
+        let dec_cb = |v: f64| {
+            if let Ok(mut g) = dec_events.lock() {
+                g.push(v);
+            }
+        };
+        encrypt_file_with_progress(&plain, &enc, &key, Some(&enc_cb)).expect("encrypt progress");
+        decrypt_file_with_progress(&enc, &dec, &key, Some(&dec_cb)).expect("decrypt progress");
+        assert_eq!(std::fs::read(&dec).expect("read dec"), data);
+        for events in [
+            enc_events.into_inner().expect("enc lock"),
+            dec_events.into_inner().expect("dec lock"),
+        ] {
+            assert!(!events.is_empty());
+            assert!(events.iter().all(|v| *v >= 0.0 && *v <= 1.0));
+            assert!(events.windows(2).all(|w| w[1] >= w[0]));
+            assert_eq!(*events.last().expect("last"), 1.0);
+        }
         let _ = std::fs::remove_file(&plain);
         let _ = std::fs::remove_file(&enc);
         let _ = std::fs::remove_file(&dec);
