@@ -6,7 +6,12 @@ import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
+import java.time.Duration;
+import java.util.Arrays;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 
 import javax.crypto.AEADBadTagException;
 import javax.crypto.SecretKey;
@@ -17,17 +22,30 @@ import org.slf4j.LoggerFactory;
 
 import com.project021.demo1.model.User;
 import com.project021.demo1.service.CryptoService;
+import com.project021.demo1.service.UserService;
+import com.project021.demo1.service.UserService.PasswordChangeResult;
 import com.project021.demo1.utils.KeyWrapContext;
+import com.project021.demo1.utils.SessionTimeoutManager;
 import com.project021.demo1.utils.ViewNavigator;
 
+import javafx.concurrent.Task;
 import javafx.fxml.FXML;
+import javafx.geometry.Insets;
+import javafx.scene.Node;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.Dialog;
+import javafx.scene.control.Label;
+import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextArea;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
+import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
+import javafx.stage.Window;
 
 public class MainController {
 
@@ -36,6 +54,7 @@ public class MainController {
     @FXML private ComboBox<String> algorithmComboBox;
     @FXML private Button logoutButton;
     @FXML private Button fileEncryptionButton;
+    @FXML private Button changePasswordButton;
 
     private User currentUser;
     private SecretKey masterKey;
@@ -43,6 +62,9 @@ public class MainController {
     private SecretKey aesKey;
     private KeyPair rsaKeyPair;
     private SecretKey blowfishKey;
+
+    private SessionTimeoutManager sessionTimeoutManager;
+    private long sessionEpoch;
 
     private static final String AES = "AES";
     private static final String RSA = "RSA";
@@ -52,10 +74,28 @@ public class MainController {
 
     private final CryptoService cryptoService;
     private final ViewNavigator navigator;
+    private final UserService userService;
+    private final ExecutorService executorService;
+    private final Duration sessionTimeout;
 
     public MainController(CryptoService cryptoService, ViewNavigator navigator) {
+        this(cryptoService, navigator, null, null, SessionTimeoutManager.DEFAULT_TIMEOUT);
+    }
+
+    public MainController(CryptoService cryptoService, ViewNavigator navigator,
+                          UserService userService, ExecutorService executorService) {
+        this(cryptoService, navigator, userService, executorService,
+                SessionTimeoutManager.DEFAULT_TIMEOUT);
+    }
+
+    public MainController(CryptoService cryptoService, ViewNavigator navigator,
+                          UserService userService, ExecutorService executorService,
+                          Duration sessionTimeout) {
         this.cryptoService = Objects.requireNonNull(cryptoService, "CryptoService cannot be null");
         this.navigator = Objects.requireNonNull(navigator, "ViewNavigator cannot be null");
+        this.userService = userService;
+        this.executorService = executorService;
+        this.sessionTimeout = Objects.requireNonNull(sessionTimeout, "Session timeout cannot be null");
     }
 
     @FXML
@@ -80,6 +120,9 @@ public class MainController {
                     "Crypto App - File Encryption",
                     (FileEncryptController controller) ->
                             controller.initSession(sessionUser, fileViewMasterKey));
+            // The file view owns the active session now; stop this screen's
+            // inactivity timer so it cannot fire against a detached scene.
+            stopSessionTimeout();
         } catch (Exception e) {
             logger.error("Error opening file encryption", e);
             showError("Error opening file encryption: " + e.getMessage());
@@ -89,6 +132,7 @@ public class MainController {
     public void initSession(User user, SecretKey masterKey) {
         this.currentUser = Objects.requireNonNull(user, "User cannot be null");
         this.masterKey = Objects.requireNonNull(masterKey, "Master key cannot be null");
+        this.sessionEpoch++;
         logger.info("Logged in as: {}", user.getUsername());
         try {
             decryptAndLoadUserKeys();
@@ -96,6 +140,7 @@ public class MainController {
             logger.error("Failed to load user keys", e);
             showError("Failed to load user keys: " + e.getMessage());
         }
+        startSessionTimeout();
     }
     
     private void decryptAndLoadUserKeys() throws Exception {
@@ -106,7 +151,11 @@ public class MainController {
         }
         byte[] aesKeyBytes = decryptUserKey(encryptedAES, masterKey,
                 KeyWrapContext.aesKey(currentUser.getUsername()));
-        this.aesKey = new SecretKeySpec(aesKeyBytes, "AES");
+        try {
+            this.aesKey = new SecretKeySpec(aesKeyBytes, "AES");
+        } finally {
+            wipeBytes(aesKeyBytes);
+        }
 
         // Decrypt Blowfish Key
         String encryptedBlowfish = currentUser.getEncryptedBlowfishKey();
@@ -115,7 +164,11 @@ public class MainController {
         }
         byte[] blowfishKeyBytes = decryptUserKey(encryptedBlowfish, masterKey,
                 KeyWrapContext.blowfishKey(currentUser.getUsername()));
-        this.blowfishKey = new SecretKeySpec(blowfishKeyBytes, "Blowfish");
+        try {
+            this.blowfishKey = new SecretKeySpec(blowfishKeyBytes, "Blowfish");
+        } finally {
+            wipeBytes(blowfishKeyBytes);
+        }
 
         // Decrypt RSA Keys
         String encryptedRSAPublic = currentUser.getEncryptedRSAPublicKey();
@@ -129,10 +182,22 @@ public class MainController {
         byte[] rsaPrivateBytes = decryptUserKey(encryptedRSAPrivate, masterKey,
                 KeyWrapContext.rsaPrivateKey(currentUser.getUsername()));
 
-        KeyFactory keyFactory = KeyFactory.getInstance("RSA");
-        RSAPublicKey publicKey = (RSAPublicKey) keyFactory.generatePublic(new X509EncodedKeySpec(rsaPublicBytes));
-        RSAPrivateKey privateKey = (RSAPrivateKey) keyFactory.generatePrivate(new PKCS8EncodedKeySpec(rsaPrivateBytes));
-        this.rsaKeyPair = new KeyPair(publicKey, privateKey);
+        try {
+            KeyFactory keyFactory = KeyFactory.getInstance("RSA");
+            RSAPublicKey publicKey = (RSAPublicKey) keyFactory.generatePublic(new X509EncodedKeySpec(rsaPublicBytes));
+            RSAPrivateKey privateKey = (RSAPrivateKey) keyFactory.generatePrivate(new PKCS8EncodedKeySpec(rsaPrivateBytes));
+            this.rsaKeyPair = new KeyPair(publicKey, privateKey);
+        } finally {
+            wipeBytes(rsaPublicBytes, rsaPrivateBytes);
+        }
+    }
+
+    private static void wipeBytes(byte[]... buffers) {
+        for (byte[] buffer : buffers) {
+            if (buffer != null) {
+                Arrays.fill(buffer, (byte) 0);
+            }
+        }
     }
 
     /**
@@ -148,6 +213,225 @@ public class MainController {
             logger.info("Wrapped key has no AAD binding; using legacy unwrap path");
             return cryptoService.decryptWithMasterKey(encryptedKey, masterKey);
         }
+    }
+
+    /**
+     * Opens the change-password dialog and submits the work to the managed
+     * database executor. Both PBKDF2 derivations and the SQLite transaction run
+     * off the JavaFX Application Thread.
+     */
+    @FXML
+    private void handleChangePassword() {
+        if (currentUser == null || masterKey == null) {
+            showError("Session not initialized. Please log in again.");
+            return;
+        }
+        if (userService == null || executorService == null) {
+            showError("Password change is unavailable in this session.");
+            return;
+        }
+
+        ChangePasswordForm form = createChangePasswordForm();
+        Optional<ButtonType> result = form.dialog().showAndWait();
+        if (result.isEmpty() || result.get() != form.submitButton()) {
+            return;
+        }
+
+        char[] currentPassword = readPassword(form.currentPassword());
+        char[] newPassword = readPassword(form.newPassword());
+        char[] confirmation = readPassword(form.confirmPassword());
+        try {
+            if (currentPassword.length == 0 || newPassword.length == 0) {
+                showError("Current and new passwords cannot be empty.");
+                return;
+            }
+            if (!Arrays.equals(newPassword, confirmation)) {
+                showError("New passwords do not match.");
+                return;
+            }
+            // The task owns these copies and wipes them in its own finally block.
+            submitPasswordChange(currentPassword.clone(), newPassword.clone());
+        } finally {
+            wipe(currentPassword);
+            wipe(newPassword);
+            wipe(confirmation);
+        }
+    }
+
+    private ChangePasswordForm createChangePasswordForm() {
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.setTitle("Change Password");
+        dialog.setHeaderText("Your encryption keys will be re-wrapped under a new master key.");
+
+        ButtonType submitButton = new ButtonType("Change Password", ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(submitButton, ButtonType.CANCEL);
+
+        PasswordField currentPassword = new PasswordField();
+        currentPassword.setPromptText("Current password");
+        PasswordField newPassword = new PasswordField();
+        newPassword.setPromptText("New password");
+        PasswordField confirmPassword = new PasswordField();
+        confirmPassword.setPromptText("Confirm new password");
+
+        VBox content = new VBox(8,
+                new Label("Current Password"), currentPassword,
+                new Label("New Password"), newPassword,
+                new Label("Confirm New Password"), confirmPassword);
+        content.setPadding(new Insets(10));
+        content.setPrefWidth(340);
+        dialog.getDialogPane().setContent(content);
+
+        var stylesheet = getClass().getResource("/com/project021/demo1/css/styles.css");
+        if (stylesheet != null) {
+            dialog.getDialogPane().getStylesheets().add(stylesheet.toExternalForm());
+        }
+
+        Window owner = changePasswordButton != null && changePasswordButton.getScene() != null
+                ? changePasswordButton.getScene().getWindow() : null;
+        if (owner != null) {
+            dialog.initOwner(owner);
+        }
+
+        return new ChangePasswordForm(dialog, submitButton, currentPassword, newPassword,
+                confirmPassword);
+    }
+
+    private void submitPasswordChange(char[] currentPassword, char[] newPassword) {
+        final int userId = currentUser.getId();
+        final long epoch = sessionEpoch;
+
+        if (changePasswordButton != null) {
+            changePasswordButton.setDisable(true);
+        }
+
+        Task<PasswordChangeResult> task = new Task<>() {
+            @Override
+            protected PasswordChangeResult call() throws Exception {
+                try {
+                    return userService.changePassword(userId, currentPassword, newPassword);
+                } finally {
+                    wipe(currentPassword);
+                    wipe(newPassword);
+                }
+            }
+        };
+
+        task.setOnSucceeded(event -> {
+            if (changePasswordButton != null) {
+                changePasswordButton.setDisable(false);
+            }
+            applyPasswordChange(epoch, task.getValue());
+        });
+
+        task.setOnFailed(event -> {
+            if (changePasswordButton != null) {
+                changePasswordButton.setDisable(false);
+            }
+            if (epoch != sessionEpoch) {
+                return;
+            }
+            Throwable error = task.getException();
+            logger.error("Password change failed", error);
+            showError("Password change failed: "
+                    + (error != null && error.getMessage() != null
+                    ? error.getMessage() : "Unknown error"));
+        });
+
+        try {
+            executorService.submit(task);
+        } catch (RejectedExecutionException e) {
+            wipe(currentPassword);
+            wipe(newPassword);
+            if (changePasswordButton != null) {
+                changePasswordButton.setDisable(false);
+            }
+            logger.warn("Password change task rejected; application may be shutting down", e);
+            showError("Password change could not be started. Please try again.");
+        } catch (RuntimeException e) {
+            wipe(currentPassword);
+            wipe(newPassword);
+            if (changePasswordButton != null) {
+                changePasswordButton.setDisable(false);
+            }
+            logger.error("Failed to submit password change", e);
+            showError("Password change failed: " + e.getMessage());
+        }
+    }
+
+    private void applyPasswordChange(long epoch, PasswordChangeResult result) {
+        if (result == null) {
+            return;
+        }
+        if (epoch != sessionEpoch || currentUser == null || masterKey == null) {
+            // The session was locked or replaced while the change was running.
+            // Never resurrect a stale session; destroy the unused new key.
+            cryptoService.clearKey(result.newMasterKey());
+            return;
+        }
+
+        SecretKey previousMasterKey = this.masterKey;
+        this.currentUser = result.user();
+        this.masterKey = result.newMasterKey();
+        cryptoService.clearKey(previousMasterKey);
+
+        logger.info("Password changed; session re-wrapped for {}", currentUser.getUsername());
+        showInformation("Password changed successfully. Your session was updated.");
+    }
+
+    private static char[] readPassword(PasswordField field) {
+        CharSequence characters = field.getCharacters();
+        char[] buffer = new char[characters.length()];
+        for (int i = 0; i < buffer.length; i++) {
+            buffer[i] = characters.charAt(i);
+        }
+        return buffer;
+    }
+
+    private static void wipe(char[] password) {
+        if (password != null) {
+            Arrays.fill(password, '\0');
+        }
+    }
+
+    private void startSessionTimeout() {
+        stopSessionTimeout();
+        Node anchor = changePasswordButton != null ? changePasswordButton : logoutButton;
+        if (anchor == null) {
+            return;
+        }
+        sessionTimeoutManager = new SessionTimeoutManager(sessionTimeout, this::handleInactivityTimeout);
+        sessionTimeoutManager.start(anchor);
+    }
+
+    private void stopSessionTimeout() {
+        if (sessionTimeoutManager != null) {
+            sessionTimeoutManager.stop();
+            sessionTimeoutManager = null;
+        }
+    }
+
+    private void handleInactivityTimeout() {
+        logger.info("Session locked due to inactivity");
+        Stage stage = stageOf(changePasswordButton);
+        clearKeyMaterial();
+
+        if (stage != null) {
+            try {
+                navigator.switchScene(stage, ViewNavigator.AUTH_VIEW,
+                        "Crypto App - Login", null);
+            } catch (Exception e) {
+                logger.error("Failed to navigate to login after inactivity", e);
+            }
+        }
+        showInactivityNotice();
+    }
+
+    private static Stage stageOf(Node node) {
+        if (node != null && node.getScene() != null
+                && node.getScene().getWindow() instanceof Stage stage) {
+            return stage;
+        }
+        return null;
     }
 
     @FXML
@@ -224,6 +508,7 @@ public class MainController {
     private void handleLogout() {
         try {
             Stage currentStage = (Stage) logoutButton.getScene().getWindow();
+            stopSessionTimeout();
             clearKeyMaterial();
             navigator.switchScene(currentStage, ViewNavigator.AUTH_VIEW, "Crypto App - Login", null);
         } catch (Exception e) {
@@ -244,6 +529,17 @@ public class MainController {
         this.rsaKeyPair = null;
         this.blowfishKey = null;
         this.currentUser = null;
+        // Invalidate any in-flight password change so it cannot resurrect keys.
+        this.sessionEpoch++;
+    }
+
+    /**
+     * Stops the inactivity timer and clears every key. Called by the window
+     * close handler and when the controller is discarded.
+     */
+    public void dispose() {
+        stopSessionTimeout();
+        clearKeyMaterial();
     }
 
     private static SecretKey copySecretKey(SecretKey key) {
@@ -260,5 +556,30 @@ public class MainController {
         alert.setHeaderText(null);
         alert.setContentText(message);
         alert.showAndWait();
+    }
+
+    private void showInformation(String message) {
+        Alert alert = new Alert(Alert.AlertType.INFORMATION);
+        alert.setTitle("Password Changed");
+        alert.setHeaderText(null);
+        alert.setContentText(message);
+        alert.showAndWait();
+    }
+
+    private void showInactivityNotice() {
+        Alert alert = new Alert(Alert.AlertType.INFORMATION);
+        alert.setTitle("Session Locked");
+        alert.setHeaderText(null);
+        alert.setContentText("Session locked due to inactivity.");
+        alert.showAndWait();
+    }
+
+    /**
+     * Dialog controls kept together so the handler can read each field once and
+     * wipe the resulting buffers.
+     */
+    private record ChangePasswordForm(Dialog<ButtonType> dialog, ButtonType submitButton,
+                                      PasswordField currentPassword, PasswordField newPassword,
+                                      PasswordField confirmPassword) {
     }
 }

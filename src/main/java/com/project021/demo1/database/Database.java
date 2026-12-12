@@ -252,27 +252,91 @@ public class Database {
             pstmt.setString(1, username);
             try (ResultSet rs = pstmt.executeQuery()) {
                 if (rs.next()) {
-                    User user = new User(
-                            rs.getInt("id"),
-                            rs.getString("username"),
-                            rs.getString("password_hash"),
-                            rs.getString("salt")
-                    );
-                    user.setEncryptedAESKey(rs.getString("aes_key"));
-                    user.setEncryptedRSAPublicKey(rs.getString("rsa_public_key"));
-                    user.setEncryptedRSAPrivateKey(rs.getString("rsa_private_key"));
-                    user.setEncryptedBlowfishKey(rs.getString("blowfish_key"));
-                    user.setEncryptedFileKey(rs.getString("file_key"));
-                    user.setFailedAttempts(rs.getInt("failed_attempts"));
-                    user.setLockedUntil(rs.getString("locked_until"));
-                    user.setIterations(rs.getInt("iterations"));
-                    return Optional.of(user);
+                    return Optional.of(mapUser(rs));
                 }
             }
         } catch (SQLException e) {
             logger.error("Error finding user by username", e);
         }
         return Optional.empty();
+    }
+
+    /**
+     * Finds a user by primary key using a parameterized query.
+     */
+    public Optional<User> findById(int userId) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement("SELECT * FROM users WHERE id = ?")) {
+
+            pstmt.setInt(1, userId);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                if (rs.next()) {
+                    return Optional.of(mapUser(rs));
+                }
+            }
+        } catch (SQLException e) {
+            logger.error("Error finding user by id", e);
+        }
+        return Optional.empty();
+    }
+
+    private static User mapUser(ResultSet rs) throws SQLException {
+        User user = new User(
+                rs.getInt("id"),
+                rs.getString("username"),
+                rs.getString("password_hash"),
+                rs.getString("salt")
+        );
+        user.setEncryptedAESKey(rs.getString("aes_key"));
+        user.setEncryptedRSAPublicKey(rs.getString("rsa_public_key"));
+        user.setEncryptedRSAPrivateKey(rs.getString("rsa_private_key"));
+        user.setEncryptedBlowfishKey(rs.getString("blowfish_key"));
+        user.setEncryptedFileKey(rs.getString("file_key"));
+        user.setFailedAttempts(rs.getInt("failed_attempts"));
+        user.setLockedUntil(rs.getString("locked_until"));
+        user.setIterations(rs.getInt("iterations"));
+        return user;
+    }
+
+    /**
+     * Updates every credential and wrapped-key column for a user using the
+     * supplied transaction-scoped connection.
+     *
+     * <p>This method deliberately does not open or commit its own transaction.
+     * Call it from {@link #executeInTransaction(SqlTransactionCallback)} so the
+     * password hash, salt, iteration count, and all five wrapped keys commit or
+     * roll back together.</p>
+     *
+     * @param conn connection with auto-commit disabled
+     * @param user user carrying the new values
+     * @throws SQLException when the row does not exist or the update fails
+     */
+    public void updateCredentialsAndKeys(Connection conn, User user) throws SQLException {
+        if (conn == null) {
+            throw new IllegalArgumentException("Connection cannot be null");
+        }
+        if (user == null) {
+            throw new IllegalArgumentException("User cannot be null");
+        }
+
+        try (PreparedStatement pstmt = conn.prepareStatement(
+                "UPDATE users SET password_hash = ?, salt = ?, iterations = ?, " +
+                        "aes_key = ?, rsa_public_key = ?, rsa_private_key = ?, " +
+                        "blowfish_key = ?, file_key = ? WHERE id = ?")) {
+            pstmt.setString(1, user.getPasswordHash());
+            pstmt.setString(2, user.getSalt());
+            pstmt.setInt(3, user.getIterations());
+            pstmt.setString(4, user.getEncryptedAESKey());
+            pstmt.setString(5, user.getEncryptedRSAPublicKey());
+            pstmt.setString(6, user.getEncryptedRSAPrivateKey());
+            pstmt.setString(7, user.getEncryptedBlowfishKey());
+            pstmt.setString(8, user.getEncryptedFileKey());
+            pstmt.setInt(9, user.getId());
+
+            if (pstmt.executeUpdate() == 0) {
+                throw new SQLException("Updating credentials failed, no rows affected.");
+            }
+        }
     }
 
     public User save(User user) throws SQLException {

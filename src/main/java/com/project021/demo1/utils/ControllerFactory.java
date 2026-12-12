@@ -55,7 +55,7 @@ public class ControllerFactory implements Callback<Class<?>, Object> {
             return new RegisterController(userService, navigator());
         }
         if (controllerClass == MainController.class) {
-            return new MainController(cryptoService, navigator());
+            return new MainController(cryptoService, navigator(), userService, databaseExecutor);
         }
         if (controllerClass == FileEncryptController.class) {
             return new FileEncryptController(database, cryptoService, fileEncryptionService,

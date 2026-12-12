@@ -2,7 +2,9 @@ package com.project021.demo1.controller;
 
 import java.io.File;
 import java.io.IOException;
+import java.time.Duration;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -22,6 +24,7 @@ import com.project021.demo1.model.User;
 import com.project021.demo1.service.CryptoService;
 import com.project021.demo1.service.FileEncryptionService;
 import com.project021.demo1.utils.KeyWrapContext;
+import com.project021.demo1.utils.SessionTimeoutManager;
 import com.project021.demo1.utils.ViewNavigator;
 
 import javafx.concurrent.Task;
@@ -99,23 +102,37 @@ public class FileEncryptController {
     private int totalPages = 1;
     private int latestHistoryRequest;
 
+    private SessionTimeoutManager sessionTimeoutManager;
+
     private final Database database;
     private final FileEncryptionService fileEncryptionService;
     private final CryptoService cryptoService;
     private final ViewNavigator navigator;
     private final ExecutorService executorService;
+    private final Duration sessionTimeout;
 
     public FileEncryptController(Database database,
                                  CryptoService cryptoService,
                                  FileEncryptionService fileEncryptionService,
                                  ViewNavigator navigator,
                                  ExecutorService executorService) {
+        this(database, cryptoService, fileEncryptionService, navigator, executorService,
+                SessionTimeoutManager.DEFAULT_TIMEOUT);
+    }
+
+    public FileEncryptController(Database database,
+                                 CryptoService cryptoService,
+                                 FileEncryptionService fileEncryptionService,
+                                 ViewNavigator navigator,
+                                 ExecutorService executorService,
+                                 Duration sessionTimeout) {
         this.database = Objects.requireNonNull(database, "Database cannot be null");
         this.cryptoService = Objects.requireNonNull(cryptoService, "CryptoService cannot be null");
         this.fileEncryptionService = Objects.requireNonNull(fileEncryptionService,
                 "FileEncryptionService cannot be null");
         this.navigator = Objects.requireNonNull(navigator, "ViewNavigator cannot be null");
         this.executorService = Objects.requireNonNull(executorService, "ExecutorService cannot be null");
+        this.sessionTimeout = Objects.requireNonNull(sessionTimeout, "Session timeout cannot be null");
     }
 
     public void initSession(User user, SecretKey masterKey) {
@@ -135,7 +152,13 @@ public class FileEncryptController {
                     logger.info("File key has no AAD binding; using legacy unwrap path");
                     fileKeyBytes = cryptoService.decryptWithMasterKey(encFileKey, masterKey);
                 }
-                this.fileKey = new SecretKeySpec(fileKeyBytes, "AES");
+                try {
+                    this.fileKey = new SecretKeySpec(fileKeyBytes, "AES");
+                } finally {
+                    if (fileKeyBytes != null) {
+                        Arrays.fill(fileKeyBytes, (byte) 0);
+                    }
+                }
             } else {
                 throw new IllegalStateException("File encryption key not found for user");
             }
@@ -154,6 +177,46 @@ public class FileEncryptController {
 
         logger.info("File encryption session started for user: {}", user.getUsername());
         loadEncryptionHistory();
+        startSessionTimeout();
+    }
+
+    private void startSessionTimeout() {
+        stopSessionTimeout();
+        if (backButton == null) {
+            return;
+        }
+        sessionTimeoutManager = new SessionTimeoutManager(sessionTimeout, this::handleInactivityTimeout);
+        sessionTimeoutManager.start(backButton);
+    }
+
+    private void stopSessionTimeout() {
+        if (sessionTimeoutManager != null) {
+            sessionTimeoutManager.stop();
+            sessionTimeoutManager = null;
+        }
+    }
+
+    private void handleInactivityTimeout() {
+        logger.info("Session locked due to inactivity");
+        Stage stage = stageOf(backButton);
+        clearSession();
+        if (stage != null) {
+            try {
+                navigator.switchScene(stage, ViewNavigator.AUTH_VIEW, "Crypto App - Login", null);
+            } catch (Exception e) {
+                logger.error("Failed to navigate to login after inactivity", e);
+            }
+        }
+        showAlert(Alert.AlertType.INFORMATION, "Session Locked",
+                "Session locked due to inactivity.");
+    }
+
+    private static Stage stageOf(javafx.scene.Node node) {
+        if (node != null && node.getScene() != null
+                && node.getScene().getWindow() instanceof Stage stage) {
+            return stage;
+        }
+        return null;
     }
 
     boolean isFileKeyAvailable() {
@@ -178,6 +241,7 @@ public class FileEncryptController {
      * do not outlive the screen that uses them.
      */
     public void clearSession() {
+        stopSessionTimeout();
         try {
             if (cryptoService != null) {
                 cryptoService.clearKey(this.masterKey);

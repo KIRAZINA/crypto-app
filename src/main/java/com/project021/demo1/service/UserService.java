@@ -4,8 +4,10 @@ import java.security.KeyPair;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.Optional;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.SecretKey;
 
 import org.mindrot.jbcrypt.BCrypt;
@@ -13,6 +15,7 @@ import org.mindrot.jbcrypt.BCrypt;
 import com.project021.demo1.database.Database;
 import com.project021.demo1.model.User;
 import com.project021.demo1.utils.KeyWrapContext;
+import com.project021.demo1.utils.SecurityDefaults;
 
 public class UserService {
     private final Database database;
@@ -172,9 +175,164 @@ public class UserService {
         return null;
     }
 
+    /**
+     * Convenience overload that converts password strings to wipeable buffers.
+     */
+    public PasswordChangeResult changePassword(int userId, String currentPassword, String newPassword)
+            throws Exception {
+        char[] currentChars = currentPassword == null ? null : currentPassword.toCharArray();
+        char[] newChars = newPassword == null ? null : newPassword.toCharArray();
+        try {
+            return changePassword(userId, currentChars, newChars);
+        } finally {
+            wipe(currentChars);
+            wipe(newChars);
+        }
+    }
+
+    /**
+     * Re-wraps every user key under a master key derived from the new password.
+     *
+     * <p>The password hash, salt, iteration count, and all five wrapped keys are
+     * persisted in one transaction. The data keys themselves are not rotated:
+     * only their wrapping changes, so existing encrypted files remain readable.
+     * Legacy rows whose keys were wrapped without AAD are transparently upgraded
+     * to purpose-bound AAD wrapping.</p>
+     *
+     * @return the refreshed user row and the new master key. The caller owns the
+     *         returned key and must clear it when the session ends.
+     */
+    public PasswordChangeResult changePassword(int userId, char[] currentPassword, char[] newPassword)
+            throws Exception {
+        validatePasswordChangeInput(userId, currentPassword, newPassword);
+
+        User user = database.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found: " + userId));
+
+        // jBCrypt exposes only String APIs; this temporary cannot be wiped.
+        if (!BCrypt.checkpw(new String(currentPassword), user.getPasswordHash())) {
+            throw new SecurityException("Current password is incorrect");
+        }
+
+        int oldIterations = user.getIterations() > 0 ? user.getIterations() : CryptoService.ITERATIONS;
+        String username = user.getUsername();
+
+        SecretKey oldMasterKey = null;
+        SecretKey newMasterKey = null;
+        byte[] aesKeyBytes = null;
+        byte[] rsaPublicBytes = null;
+        byte[] rsaPrivateBytes = null;
+        byte[] blowfishKeyBytes = null;
+        byte[] fileKeyBytes = null;
+        boolean changed = false;
+
+        try {
+            oldMasterKey = cryptoService.deriveMasterKey(currentPassword, user.getSalt(), oldIterations);
+
+            aesKeyBytes = unwrapRequired(user.getEncryptedAESKey(), oldMasterKey,
+                    KeyWrapContext.aesKey(username), "AES key");
+            rsaPublicBytes = unwrapRequired(user.getEncryptedRSAPublicKey(), oldMasterKey,
+                    KeyWrapContext.rsaPublicKey(username), "RSA public key");
+            rsaPrivateBytes = unwrapRequired(user.getEncryptedRSAPrivateKey(), oldMasterKey,
+                    KeyWrapContext.rsaPrivateKey(username), "RSA private key");
+            blowfishKeyBytes = unwrapRequired(user.getEncryptedBlowfishKey(), oldMasterKey,
+                    KeyWrapContext.blowfishKey(username), "Blowfish key");
+            fileKeyBytes = unwrapRequired(user.getEncryptedFileKey(), oldMasterKey,
+                    KeyWrapContext.fileKey(username), "file key");
+
+            String newSalt = cryptoService.generateSalt();
+            newMasterKey = cryptoService.deriveMasterKey(newPassword, newSalt,
+                    SecurityDefaults.PBKDF2_ITERATIONS);
+            String newPasswordHash = BCrypt.hashpw(new String(newPassword), BCrypt.gensalt());
+
+            User updated = new User(user.getId(), username, newPasswordHash, newSalt);
+            updated.setEncryptedAESKey(cryptoService.encryptWithMasterKey(
+                    aesKeyBytes, newMasterKey, KeyWrapContext.aesKey(username)));
+            updated.setEncryptedRSAPublicKey(cryptoService.encryptWithMasterKey(
+                    rsaPublicBytes, newMasterKey, KeyWrapContext.rsaPublicKey(username)));
+            updated.setEncryptedRSAPrivateKey(cryptoService.encryptWithMasterKey(
+                    rsaPrivateBytes, newMasterKey, KeyWrapContext.rsaPrivateKey(username)));
+            updated.setEncryptedBlowfishKey(cryptoService.encryptWithMasterKey(
+                    blowfishKeyBytes, newMasterKey, KeyWrapContext.blowfishKey(username)));
+            updated.setEncryptedFileKey(cryptoService.encryptWithMasterKey(
+                    fileKeyBytes, newMasterKey, KeyWrapContext.fileKey(username)));
+            updated.setIterations(SecurityDefaults.PBKDF2_ITERATIONS);
+            updated.setFailedAttempts(user.getFailedAttempts());
+            updated.setLockedUntil(user.getLockedUntil());
+
+            database.executeInTransaction(connection -> {
+                database.updateCredentialsAndKeys(connection, updated);
+                return null;
+            });
+
+            changed = true;
+            return new PasswordChangeResult(updated, newMasterKey);
+        } finally {
+            wipeBytes(aesKeyBytes, rsaPublicBytes, rsaPrivateBytes, blowfishKeyBytes, fileKeyBytes);
+            cryptoService.clearKey(oldMasterKey);
+            if (!changed) {
+                cryptoService.clearKey(newMasterKey);
+            }
+        }
+    }
+
+    private void validatePasswordChangeInput(int userId, char[] currentPassword, char[] newPassword) {
+        if (userId <= 0) {
+            throw new IllegalArgumentException("User id must be positive");
+        }
+        if (currentPassword == null || currentPassword.length == 0) {
+            throw new IllegalArgumentException("Current password cannot be empty");
+        }
+        if (newPassword == null || newPassword.length == 0) {
+            throw new IllegalArgumentException("New password cannot be empty");
+        }
+        validatePasswordStrength(newPassword);
+        if (Arrays.equals(currentPassword, newPassword)) {
+            throw new IllegalArgumentException("New password must differ from the current password");
+        }
+    }
+
+    /**
+     * Unwraps one key, retrying without AAD for rows created before Sprint 3.
+     */
+    private byte[] unwrapRequired(String wrappedKey, SecretKey masterKey, byte[] aad, String label)
+            throws Exception {
+        if (wrappedKey == null || wrappedKey.isEmpty()) {
+            throw new IllegalStateException(label + " is missing for this account");
+        }
+        try {
+            return cryptoService.decryptWithMasterKey(wrappedKey, masterKey, aad);
+        } catch (AEADBadTagException e) {
+            // Legacy rows have no AAD binding; re-wrapping during this password
+            // change migrates them to AAD-bound ciphertext.
+            return cryptoService.decryptWithMasterKey(wrappedKey, masterKey);
+        }
+    }
+
+    private static void wipeBytes(byte[]... buffers) {
+        for (byte[] buffer : buffers) {
+            if (buffer != null) {
+                Arrays.fill(buffer, (byte) 0);
+            }
+        }
+    }
+
     private static void wipe(char[] password) {
         if (password != null) {
             Arrays.fill(password, '\0');
+        }
+    }
+
+    /**
+     * Result of a successful password change.
+     *
+     * @param user         refreshed row with new hash, salt, iterations, and wrapped keys
+     * @param newMasterKey master key derived from the new password; owned by the caller
+     */
+    public record PasswordChangeResult(User user, SecretKey newMasterKey) {
+        public PasswordChangeResult {
+            Objects.requireNonNull(user, "User cannot be null");
+            Objects.requireNonNull(newMasterKey, "New master key cannot be null");
         }
     }
 }

@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import com.project021.demo1.database.Database;
 import com.project021.demo1.utils.ControllerFactory;
 import com.project021.demo1.utils.ServiceContainer;
+import com.project021.demo1.utils.SessionTimeoutManager;
 import com.project021.demo1.utils.ViewNavigator;
 
 import javafx.application.Application;
@@ -36,6 +37,7 @@ public class MainApp extends Application {
 
     @Override
     public void stop() {
+        SessionTimeoutManager.stopAll();
         ServiceContainer.shutdownExecutor();
 
         try {
