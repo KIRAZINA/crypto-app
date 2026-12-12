@@ -5,6 +5,11 @@ A memory-safe Rust + React/TypeScript/Tailwind desktop rewrite of the Java
 `crypto.db`, `.enc`/`.henc` files, and `.vault` backups can be used directly,
 and everything produced here decrypts in the Java app.
 
+> **Legacy JavaFX v1.1.0** is preserved, frozen and read-only, in the
+> [`legacy-javafx`](../../tree/legacy-javafx) branch and the
+> [`v1.1.0-java`](../../tag/v1.1.0-java) tag of this repository. This
+> `main` branch contains only the Tauri rewrite.
+
 ## Architecture
 
 ```
