@@ -5,6 +5,9 @@ import tailwindcss from "@tailwindcss/vite";
 // Tauri expects a fixed dev port and ignores the production build output dir.
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  resolve: {
+    preserveSymlinks: true,
+  },
   clearScreen: false,
   server: {
     port: 1420,

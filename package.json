@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:win-gnu": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-win-gnu.ps1",
+    "run:win-gnu": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-win-gnu.ps1 -Launch"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

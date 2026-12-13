@@ -69,23 +69,43 @@ npm run build            # tsc --noEmit + production frontend bundle
 cd src-tauri && cargo test
 ```
 
-### Windows GNU-toolchain workaround (this repo's dev machine)
-If MSVC is unavailable, the GNU toolchain works with two adjustments:
+### Windows GNU toolchain: one-command release build
 
-1. The workspace path contains spaces/parentheses, which breaks MinGW
-   `windres` during the Tauri resource step. Build through a short-path
-   junction:
-   ```powershell
-   New-Item -ItemType Junction -Path C:\crypto-app-tauri `
-     -Target "C:\...\everything JAVA\crypto-app-tauri"
-   $env:CFLAGS = "-g0"   # bundled sqlite3.c trips a MinGW DWARF ICE otherwise
-   cargo +1.99.1-x86_64-pc-windows-gnu test --manifest-path C:\crypto-app-tauri\src-tauri\Cargo.toml
-   ```
-2. Remove the junction/target directory afterwards; they are build artifacts only.
+On a Windows machine without MSVC `link.exe`, build and launch with a single
+command (from the repo root):
+
+```powershell
+npm run build:win-gnu   # full pipeline -> release-bin\crypto-app-tauri.exe
+npm run run:win-gnu     # same pipeline, then launches the app
+```
+
+`build:win-gnu` runs `scripts/build-win-gnu.ps1`, which:
+
+1. Creates a short-path junction `C:\crypto-dev` → this repo when the real
+   path contains spaces/parentheses (MinGW `windres`/`gcc` break on those),
+   and removes it again when the build finishes.
+2. Exports `RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu` (falling back to
+   any installed `*-windows-gnu` toolchain) and `CFLAGS=-g0` (bundled
+   `libsqlite3-sys` trips a MinGW DWARF ICE otherwise).
+3. Runs `npm install` if needed, then `npx tsc --noEmit` and `npm run build`
+   so a fresh `dist/` exists before Rust compiles.
+4. Runs `cargo clean -p crypto-app-tauri` so `tauri::generate_context!()`
+   always embeds the just-built `dist/` assets, then `cargo test`, then
+   `cargo build --release --features tauri/custom-protocol`.
+5. Copies the standalone binary plus its required `WebView2Loader.dll`
+   companion to `release-bin\` (keep the two files together and double-click
+   `crypto-app-tauri.exe` to run; no installer needed beyond the Microsoft
+   Edge WebView2 runtime, preinstalled with Edge on Windows 10/11).
+
+Useful switches when calling the script directly:
+`powershell -ExecutionPolicy Bypass -File scripts/build-win-gnu.ps1 -SkipTests -Launch -KeepJunction`.
 
 Expected: `cargo test` → **54 passed, 0 failed** (36 unit + 9 cross-Java +
 7 auth lifecycle + 2 database), `npx tsc --noEmit` → 0 errors,
-`npm run build` → clean production bundle.
+`npm run build` → clean production bundle, and `release-bin\crypto-app-tauri.exe`
+starts without an `asset not found: index.html` error. `npm run build` and
+Vite dev also work from the real path or through the junction
+(`resolve.preserveSymlinks` is enabled in `vite.config.ts`).
 
 ## Security model
 
